@@ -2,25 +2,25 @@
 :root {
 
     /* Special */
-    --background: #242563;
-    --foreground: #c8c8d8;
-    --cursor: #c8c8d8;
+    --background: #121016;
+    --foreground: #c3c3c4;
+    --cursor: #c3c3c4;
 
     /* Colors */
-    --color0: #242563;
-    --color1: #C57AC4;
-    --color2: #A49AEA;
-    --color3: #CF8BD3;
-    --color4: #DCA5E8;
-    --color5: #ABC5EA;
-    --color6: #D3D2FD;
-    --color7: #c8c8d8;
-    --color8: #787890;
-    --color9: #C57AC4;
-    --color10: #A49AEA;
-    --color11: #CF8BD3;
-    --color12: #DCA5E8;
-    --color13: #ABC5EA;
-    --color14: #D3D2FD;
-    --color15: #c8c8d8;
+    --color0: #121016;
+    --color1: #A4616E;
+    --color2: #D9546E;
+    --color3: #B1827D;
+    --color4: #BE7784;
+    --color5: #AA898A;
+    --color6: #E29B9A;
+    --color7: #c3c3c4;
+    --color8: #5f5a6f;
+    --color9: #A4616E;
+    --color10: #D9546E;
+    --color11: #B1827D;
+    --color12: #BE7784;
+    --color13: #AA898A;
+    --color14: #E29B9A;
+    --color15: #c3c3c4;
 }

@@ -17,7 +17,7 @@
 #include <gtk/gtk.h>
 #include <gtk4-layer-shell.h>
 #include <glib-unix.h>
-#include <nlohmann/json.hpp>
+#include "sysui_common.h"
 #include <unistd.h>
 #include <cmath>
 #include <map>
@@ -97,7 +97,7 @@ static bool frame(gint64 t) {
         double k = vis_dir > 0 ? 1 - e : e;
         off = k; alpha = an_vis.fade ? 1 - k : 1;
         if (p >= 1) {
-            if (vis_dir < 0) { vis_dir = 0; gtk_widget_set_visible(win, FALSE); return false; }
+            if (vis_dir < 0) { vis_dir = 0; gtk_widget_set_visible(win, FALSE); malloc_trim(0); return false; }
             vis_dir = 0;
         } else busy = true;
     }
@@ -262,27 +262,43 @@ static gboolean on_stdin(gint fd, GIOCondition, gpointer) {
     return G_SOURCE_CONTINUE;
 }
 
-static const char* CSS = R"(
+static GtkCssProvider* main_css = nullptr;
+static void load_css() {
+    bool light = sysui::is_light_theme();
+    std::string acc = sysui::accent_ui();
+    std::string css = std::string(R"(
 window.cards { background: transparent; }
 .card-title, .card-title label, .card-btn, .card-btn label, .card-empty { font-family: "SF Pro Display", "Inter", sans-serif; }
 .card-title { padding: 0 4px; }
-.card-title label { font-size: 13px; font-weight: 600; color: #ffffff; text-shadow: 0 1px 4px rgba(0,0,0,0.8); }
 .card-hit { background: transparent; border: 2px solid transparent; transition: background 150ms ease, border-color 150ms ease; }
-.card-hit:hover { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.35); }
-button.card-btn { border-radius: 16px; padding: 6px 18px; background: rgba(255,255,255,0.16); color: #ffffff;
-                  border: 1px solid rgba(255,255,255,0.18); font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.25); }
-button.card-btn:hover { background: rgba(255,255,255,0.28); }
-.card-empty { font-size: 15px; font-weight: 600; color: rgba(255,255,255,0.75); text-shadow: 0 1px 4px rgba(0,0,0,0.8); }
-)";
+)") + (light ?
+        ".card-title label { font-size: 13px; font-weight: 600; color: #16161c; text-shadow: 0 1px 4px rgba(255,255,255,0.85); }\n"
+        ".card-hit:hover { background: rgba(0,0,0,0.06); border-color: " + sysui::rgba(acc, 0.75) + "; }\n"
+        "button.card-btn { border-radius: 16px; padding: 6px 18px; background: rgba(250,250,253,0.78); color: #16161c;\n"
+        "                  border: 1px solid rgba(0,0,0,0.14); font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.18); }\n"
+        "button.card-btn:hover { background: rgba(250,250,253,0.94); border-color: " + sysui::rgba(acc, 0.55) + "; }\n"
+        ".card-empty { font-size: 15px; font-weight: 600; color: rgba(22,22,28,0.82); text-shadow: 0 1px 4px rgba(255,255,255,0.85); }\n"
+      :
+        ".card-title label { font-size: 13px; font-weight: 600; color: #ffffff; text-shadow: 0 1px 4px rgba(0,0,0,0.8); }\n"
+        ".card-hit:hover { background: rgba(255,255,255,0.06); border-color: " + sysui::rgba(acc, 0.75) + "; }\n"
+        "button.card-btn { border-radius: 16px; padding: 6px 18px; background: rgba(255,255,255,0.16); color: #ffffff;\n"
+        "                  border: 1px solid rgba(255,255,255,0.18); font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.25); }\n"
+        "button.card-btn:hover { background: rgba(255,255,255,0.28); border-color: " + sysui::rgba(acc, 0.55) + "; }\n"
+        ".card-empty { font-size: 15px; font-weight: 600; color: rgba(255,255,255,0.75); text-shadow: 0 1px 4px rgba(0,0,0,0.8); }\n"
+    );
+    gtk_css_provider_load_from_string(main_css, css.c_str());
+}
 
 int main() {
     const char* r = getenv("GSK_RENDERER");   // явно GPU: GSK_RENDERER=cairo від доку тут шкодить
     if (r && !strcmp(r, "cairo")) unsetenv("GSK_RENDERER");
     setvbuf(stdout, nullptr, _IONBF, 0);
+    mallopt(M_ARENA_MAX, 2); mallopt(M_TRIM_THRESHOLD, 128 * 1024);   // RAM: потоки Vulkan-драйвера не роздувають heap
     gtk_init();
-    GtkCssProvider* css = gtk_css_provider_new();
-    gtk_css_provider_load_from_string(css, CSS);
-    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    main_css = gtk_css_provider_new();
+    load_css();
+    sysui::watch_light_theme(load_css);
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(main_css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     rad_css = gtk_css_provider_new();
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(rad_css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 

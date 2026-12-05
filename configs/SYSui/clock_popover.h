@@ -64,7 +64,8 @@ static bool g_sh_opened = false;
 static GtkWidget *g_last_bubble = nullptr, *g_last_bar = nullptr;
 // Mg Share (свої пристрої): pair / push через mgos-share
 static GSubprocess* g_dv_proc = nullptr;
-static std::string g_dv_mode, g_dv_target;
+static std::string g_dv_mode, g_dv_target, g_dv_id;
+static std::vector<std::string> g_q_files;   // файли, кинуті під час відправки, — підуть слідом, не обриваючи поточну
 static void dv_stop();
 static void dv_pair(GtkButton* = nullptr, gpointer = nullptr);
 static void sh_start();
@@ -93,9 +94,19 @@ static double spring_close(double k) {
 static gint64 now_us() { return g_get_monotonic_time(); }
 
 // ===================== ТЕКСТ =====================
+// Світла тема: «білий» малюнок (текст/штрихи) на світлій картці → майже чорний. Шапка (темна) вмикає g_dark_zone.
+static bool g_dark_zone = false;
+static bool LT() {
+    static gint64 chk = 0; static bool v = false;
+    gint64 n = g_get_monotonic_time();
+    if (n - chk > 1000000) { v = sysui::is_light_theme(); chk = n; }
+    return v && !g_dark_zone;
+}
+static bool is_white(double r, double g, double b) { return r > 0.9 && g > 0.9 && b > 0.9; }
 // Звичайний текст (Pango): align 0 — ліво, 1 — право, 2 — центр. Повертає ширину.
 static int ptext(cairo_t* cr, const std::string& s, double x, double y, double size, PangoWeight wt,
                  double r, double g, double b, double a, int align = 0, double spacing = 0) {
+    if (LT() && is_white(r, g, b)) { r = 0.09; g = 0.09; b = 0.11; a = std::min(1.0, a + 0.1); }
     PangoLayout* l = pango_cairo_create_layout(cr);
     PangoFontDescription* fd = pango_font_description_from_string(g_ptext_family ? g_ptext_family : "JetBrainsMono Nerd Font");
     pango_font_description_set_absolute_size(fd, size * PANGO_SCALE);
@@ -150,7 +161,10 @@ static int px_text(cairo_t* cr, const std::string& s, double x, double y, int ce
                    const pw::RGB* solid = nullptr, double alpha = 1, bool shadow = true) {
     int tw = px_text_width(s, cell, bold);
     double ox = align == 1 ? x - tw : align == 2 ? x - tw / 2.0 : x;
-    for (int pass = shadow ? 0 : 1; pass < 2; pass++) {
+    const bool lt = LT();
+    pw::RGB inkc{0.09, 0.09, 0.11};
+    if (lt && solid && is_white(solid->r, solid->g, solid->b)) { solid = &inkc; alpha = std::min(1.0, alpha + 0.1); }
+    for (int pass = (shadow && !lt) ? 0 : 1; pass < 2; pass++) {
         int gx0 = 0;
         for (char ch : s) {
             Glyph g = glyph(ch);
@@ -168,7 +182,7 @@ static int px_text(cairo_t* cr, const std::string& s, double x, double y, int ce
                     if (solid) col = *solid;
                     else {
                         double wave = 0.5 + 0.5 * std::sin(gx * 0.45 - g_t * 4 + r * 0.4);
-                        col = pw::hsl_rgb(g_wv.hue_at(g_t) + 5.0 * gx, g_wv.sat(), 0.6 + 0.14 * wave - r * 0.015);
+                        col = pw::hsl_rgb(g_wv.hue_at(g_t) + 5.0 * gx, g_wv.sat(), (lt ? 0.4 : 0.6) + 0.14 * wave - r * 0.015);
                     }
                     cairo_set_source_rgba(cr, col.r, col.g, col.b, alpha);
                     cairo_rectangle(cr, px, py, cell >= 3 ? cell - 1 : cell, cell >= 3 ? cell - 1 : cell);   // дрібні — без зазору
@@ -183,7 +197,7 @@ static int px_text(cairo_t* cr, const std::string& s, double x, double y, int ce
 // Колір елементів — рівно системний акцент (sysui::accent), лише з легким градієнтом яскравості.
 static double g_acc_h = 280, g_acc_s = 0.7, g_acc_l = 0.55;
 static pw::RGB accent_px(double x01, double light) {
-    double l = std::clamp(light + (g_acc_l - 0.56) * 0.6 + (x01 - 0.5) * 0.04, 0.0, 0.95);
+    double l = std::clamp(light + (g_acc_l - 0.56) * 0.6 + (x01 - 0.5) * 0.04 - (LT() ? 0.24 : 0.0), 0.0, 0.95);
     return pw::hsl_rgb(g_acc_h + (x01 - 0.5) * 6, std::clamp(g_acc_s, 0.35, 0.95), l);
 }
 
@@ -210,8 +224,9 @@ static void draw_pxbtn(GtkDrawingArea* da, cairo_t* cr, int w, int h, gpointer d
         double a = 1;
         pw::RGB c;
         if (kind == PX_NEUTRAL) {
-            c = {1, 1, 1};
+            c = LT() ? pw::RGB{0.09, 0.09, 0.11} : pw::RGB{1, 1, 1};
             a = (hover ? 0.13 : 0.075) + (edge ? 0.05 : 0) + lift * 0.6 + (bay - 0.5) * 0.02;
+            if (LT()) a *= 0.9;
         } else {
             double l = 0.56 + (bay - 0.5) * 0.05 + lift;
             if (y == 0 || (cy == 0 && y < rows / 2)) l += 0.1;
@@ -233,6 +248,7 @@ static GtkWidget* pxbutton(const std::string& text, int kind, GCallback cb, gpoi
     gtk_overlay_set_child(GTK_OVERLAY(ov), da);
     GtkWidget* l = gtk_label_new(text.c_str());
     gtk_widget_add_css_class(l, "cp-pxlbl");
+    if (kind != PX_NEUTRAL) gtk_widget_add_css_class(l, "on-accent");
     if (extra) gtk_widget_add_css_class(l, extra);
     gtk_overlay_add_overlay(GTK_OVERLAY(ov), l);
     gtk_overlay_set_measure_overlay(GTK_OVERLAY(ov), l, TRUE);
@@ -269,7 +285,13 @@ static std::string mmss(long long s) {
 }
 
 // ===================== ШАПКА =====================
+static void draw_header_impl(cairo_t* cr, int w, int h);
 static void draw_header(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
+    g_dark_zone = true;   // шапка завжди темна — текст лишається світлим
+    draw_header_impl(cr, w, h);
+    g_dark_zone = false;
+}
+static void draw_header_impl(cairo_t* cr, int w, int h) {
     struct tm m = now_tm();
     char hm[8], ss[4];
     snprintf(hm, sizeof hm, "%02d:%02d", m.tm_hour, m.tm_min);
@@ -324,6 +346,7 @@ static void draw_cal(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
         ptext(cr, WD_SHORT[c], cw * c + cw / 2, 2, 9.5, PANGO_WEIGHT_ULTRABOLD, 1, 1, 1, c >= 5 ? 0.35 : 0.55, 2, 1);
 
     pw::RGB white{0.96, 0.96, 0.97}, ink{0.08, 0.08, 0.094};
+    if (LT()) std::swap(white, ink);   // світла картка: цифри темні, «сьогодні» — біле на акцентній плашці
     for (int i = 0; i < 42; i++) {
         int r = i / 7, c = i % 7;
         int day = i - first + 1;
@@ -346,7 +369,9 @@ static void draw_cal(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
                 cairo_rectangle(cr, bx + x * cell, by + y * cell, cell - 1, cell - 1);
                 cairo_fill(cr);
             }
+            g_dark_zone = true;   // колір ink уже підібраний під плашку — без авто-інверсії
             px_text(cr, s, cx, cy - 7, 2, 2, true, &ink, 1, false);
+            g_dark_zone = false;
         } else {
             double a = !inside ? 0.18 : c >= 5 ? 0.55 : 0.92;
             px_text(cr, s, cx, cy - 7, 2, 2, false, &white, a, false);
@@ -630,7 +655,7 @@ static void draw_wave(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
         } else if (x > head + 4) {
             bool stop = x >= cols - 2;
             if (!stop && (x & 1)) continue;
-            cairo_set_source_rgba(cr, 1, 1, 1, stop ? 0.55 : 0.2);
+            { double k = LT() ? 0.09 : 1.0; cairo_set_source_rgba(cr, k, k, LT() ? 0.11 : 1.0, stop ? 0.55 : 0.2); }
             cairo_rectangle(cr, x * cell, mid * cell, cell, cell * 2);
             cairo_fill(cr);
         }
@@ -684,7 +709,8 @@ static void draw_bars(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
                         pw::RGB c = accent_px((x + cx) / (double)cols, std::clamp(l, 0.0, 0.92));
                         cairo_set_source_rgb(cr, c.r, c.g, c.b);
                     } else {
-                        cairo_set_source_rgba(cr, 1, 1, 1, 0.07 + (bay - 0.5) * 0.02);
+                        double k = LT() ? 0.09 : 1.0;
+                        cairo_set_source_rgba(cr, k, k, LT() ? 0.11 : 1.0, (LT() ? 0.10 : 0.07) + (bay - 0.5) * 0.02);
                     }
                     cairo_rectangle(cr, bx + (x + cx) * cell, by + ry * cell, cell - 1, cell - 1);
                     cairo_fill(cr);
@@ -784,7 +810,7 @@ static std::string act_value(const Act& a) {
 }
 static std::string act_short(const Act& a) {
     std::string s = act_icon(a);
-    if (!a.text.empty()) s += " " + cut(a.text, 14);
+    if (!a.text.empty() && a.id != "focus") s += " " + cut(a.text, 14);   // фокус-таймер — лише іконка + час
     std::string v = act_value(a);
     if (!v.empty()) s += " " + v;
     return s;
@@ -953,7 +979,53 @@ static std::string clock_suffix() {
     std::vector<Act> v = acts_all();
     if (v.empty()) return "";
     size_t i = v.size() > 1 ? ((long long)real_now() / 5) % v.size() : 0;
-    return "  " + act_short(v[i]);
+    return "  \u2502  " + act_short(v[i]);   // тонка вертикальна риска-роздільник між часом і таймером
+}
+
+// Червоний значок «Не турбувати» ліворуч від годинника (видимий лише коли dunst на паузі)
+static GtkWidget* g_dnd_dot = nullptr;
+static void dnd_dot_draw(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
+    double r = std::min(w, h) / 2.0, cx = w / 2.0, cy = h / 2.0;
+    cairo_set_source_rgb(cr, 0.90, 0.20, 0.22);
+    cairo_arc(cr, cx, cy, r, 0, 2 * M_PI); cairo_fill(cr);
+    // дзвінок (білий) + діагональне перекреслення
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_new_path(cr);
+    cairo_arc(cr, cx, cy - 0.12 * r, 0.30 * r, M_PI, 2 * M_PI);
+    cairo_curve_to(cr, cx + 0.30 * r, cy + 0.08 * r, cx + 0.42 * r, cy + 0.20 * r, cx + 0.46 * r, cy + 0.32 * r);
+    cairo_line_to(cr, cx - 0.46 * r, cy + 0.32 * r);
+    cairo_curve_to(cr, cx - 0.42 * r, cy + 0.20 * r, cx - 0.30 * r, cy + 0.08 * r, cx - 0.30 * r, cy - 0.12 * r);
+    cairo_close_path(cr); cairo_fill(cr);
+    cairo_arc(cr, cx, cy + 0.42 * r, 0.12 * r, 0, M_PI); cairo_fill(cr);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_source_rgb(cr, 0.90, 0.20, 0.22); cairo_set_line_width(cr, r * 0.42);
+    cairo_move_to(cr, cx - 0.5 * r, cy - 0.5 * r); cairo_line_to(cr, cx + 0.5 * r, cy + 0.5 * r); cairo_stroke(cr);
+    cairo_set_source_rgb(cr, 1, 1, 1); cairo_set_line_width(cr, r * 0.16);
+    cairo_move_to(cr, cx - 0.5 * r, cy - 0.5 * r); cairo_line_to(cr, cx + 0.5 * r, cy + 0.5 * r); cairo_stroke(cr);
+}
+static gboolean dnd_poll(gpointer) {
+    gchar* out = nullptr;
+    bool on = false;
+    if (g_spawn_command_line_sync("dunstctl is-paused", &out, nullptr, nullptr, nullptr) && out) on = strstr(out, "true") != nullptr;
+    g_free(out);
+    if (g_dnd_dot && gtk_widget_get_visible(g_dnd_dot) != on) gtk_widget_set_visible(g_dnd_dot, on);
+    return G_SOURCE_CONTINUE;
+}
+void dnd_dot_new(GtkWidget* bubble) {
+    g_dnd_dot = gtk_drawing_area_new();
+    gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(g_dnd_dot), 20);
+    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(g_dnd_dot), 20);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(g_dnd_dot), dnd_dot_draw, nullptr, nullptr);
+    gtk_widget_set_valign(g_dnd_dot, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_start(g_dnd_dot, 0);   // ліве поле = padding пілюлі (як праворуч від тексту)
+    gtk_widget_set_margin_end(g_dnd_dot, 8);     // відступ між значком і годинником
+    gtk_widget_set_hexpand(g_dnd_dot, FALSE);
+    gtk_widget_set_halign(g_dnd_dot, GTK_ALIGN_CENTER);
+    gtk_widget_set_visible(g_dnd_dot, FALSE);
+    gtk_widget_set_tooltip_text(g_dnd_dot, "Не турбувати");
+    gtk_box_prepend(GTK_BOX(bubble), g_dnd_dot);
+    g_timeout_add(1500, dnd_poll, nullptr);
+    dnd_poll(nullptr);
 }
 
 static void draw_acts(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
@@ -981,7 +1053,7 @@ static void draw_acts(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
             cairo_close_path(cr);
         };
         rr(bx, bw);
-        cairo_set_source_rgba(cr, 1, 1, 1, 0.12);
+        { double k = LT() ? 0.09 : 1.0; cairo_set_source_rgba(cr, k, k, LT() ? 0.11 : 1.0, LT() ? 0.14 : 0.12); }
         cairo_fill(cr);
         if (pr >= 0 && pr > 0.005) {
             pw::RGB c = accent_px(0.5, 0);
@@ -1015,14 +1087,20 @@ static void draw_bg_core(cairo_t* cr, int w, int h) {
     // запечений блюр під плашкою: росте разом із карткою (позиція — як у layout_morph; шар на весь монітор)
     sysui::bb::paint(cr, std::max(0.0, g_cx - w / 2.0), morph_y(h), w, h, r);
     path(0);
-    cairo_set_source_rgba(cr, lerp(g_fbg[0], 0.078), lerp(g_fbg[1], 0.078), lerp(g_fbg[2], 0.094), lerp(g_fbg[3], 0.965));
+    const bool lt = LT();
+    cairo_set_source_rgba(cr, lerp(g_fbg[0], lt ? 0.985 : 0.078), lerp(g_fbg[1], lt ? 0.985 : 0.078), lerp(g_fbg[2], lt ? 0.992 : 0.094), lerp(g_fbg[3], lt ? 0.90 : 0.965));
     cairo_fill_preserve(cr);
     cairo_clip(cr);
+    if (lt) {   // світла тема: шапка — темний банер (хвиля й світлий текст читаються), нижче — світла картка
+        cairo_rectangle(cr, 0, 0, w, std::min(h, 108));
+        cairo_set_source_rgba(cr, 0.047, 0.047, 0.063, 0.98 * v);
+        cairo_fill(cr);
+    }
     // хвилі шапки «проявляються» разом із розростанням
     g_wv.reveal = std::clamp((g_v - 0.2) / 0.8, 0.0, 1.0);
     g_wv.t = g_t;
     g_wv.style = sysui::settings().pixel_style;   // «Стиль піксельних шапок» у Налаштуваннях
-    g_wv.draw(cr, w, std::min(h, 128));
+    g_wv.draw(cr, w, std::min(h, lt ? 108 : 128));
     // Час годинника «їде» всередині картки: з місця в бульбашці до заголовка блоку (і назад при закритті)
     if (!g_from_text.empty()) {
         double p = g_drop_mode ? 0 : v * v * (3 - 2 * v);
@@ -1047,14 +1125,16 @@ static void draw_bg_core(cairo_t* cr, int w, int h) {
                 pango_cairo_show_layout(cr, g_lay);
                 cairo_restore(cr);
             } else {
+                g_dark_zone = true;
                 ptext(cr, g_from_text, x, cy - th / 2, size, PANGO_WEIGHT_BOLD, cr_, cg_, cb_, a);
+                g_dark_zone = false;
             }
         }
     }
     cairo_restore(cr);
     path(0.5);
     cairo_set_line_width(cr, 1);
-    cairo_set_source_rgba(cr, lerp(g_fbd[0], 1), lerp(g_fbd[1], 1), lerp(g_fbd[2], 1), lerp(g_fbd[3], 0.09));
+    cairo_set_source_rgba(cr, lerp(g_fbd[0], lt ? 0 : 1), lerp(g_fbd[1], lt ? 0 : 1), lerp(g_fbd[2], lt ? 0 : 1), lerp(g_fbd[3], lt ? 0.12 : 0.09));
     cairo_stroke(cr);
 }
 
@@ -1238,7 +1318,70 @@ static std::string human_size(goffset b) {
     return r;
 }
 
-static void drop_ui(const std::string& glyph, const std::string& title, const std::string& sub,
+// Кільце прогресу Mg Share: заповнюється за % відправки, по завершенні — зелене
+static GtkWidget* g_ring = nullptr;
+static double g_ring_frac = 0;
+static bool g_ring_done = false;
+static void ring_draw(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
+    const double lw = std::max(2.0, std::min(w, h) / 23.0), cx = w / 2.0, cy = h / 2.0, r = std::min(w, h) / 2.0 - lw;
+    const double k = LT() ? 0.0 : 1.0;                       // світла тема — темний трек і синій акцент
+    cairo_set_line_width(cr, lw);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_source_rgba(cr, k, k, k, LT() ? 0.12 : 0.16);
+    cairo_arc(cr, cx, cy, r, 0, 2 * G_PI); cairo_stroke(cr);
+    double f = std::clamp(g_ring_frac, 0.0, 1.0);
+    if (f <= 0.0 && !g_ring_done) return;
+    if (g_ring_done) cairo_set_source_rgb(cr, LT() ? 0.12 : 0.19, LT() ? 0.65 : 0.82, LT() ? 0.27 : 0.35);   // #30d158 / темніший зелений
+    else if (LT()) cairo_set_source_rgb(cr, 0.04, 0.40, 0.90);
+    else cairo_set_source_rgb(cr, 0.04, 0.52, 1.0);
+    cairo_arc(cr, cx, cy, r, -G_PI / 2, -G_PI / 2 + 2 * G_PI * (g_ring_done ? 1.0 : f)); cairo_stroke(cr);
+    if (g_ring_done) {                                        // галочка
+        cairo_set_line_width(cr, lw);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        cairo_move_to(cr, cx - r * 0.32, cy + r * 0.02);
+        cairo_line_to(cr, cx - r * 0.08, cy + r * 0.28);
+        cairo_line_to(cr, cx + r * 0.36, cy - r * 0.24);
+        cairo_stroke(cr);
+    }
+}
+static GtkWidget* g_mini_ring = nullptr;      // мале кільце біля годинника в topbar
+static guint g_mini_hide = 0;
+static GtkWidget *g_mini_bubble = nullptr, *g_mini_bar = nullptr;
+static void show_pop(GtkWidget* bubble, GtkWidget* bar, bool drop);
+static void hide_pop();
+// кільце всередині бульбашки годинника: бульбашка розширюється, поки йде відправка;
+// клік по кільцю відкриває попап Mg Share (з кнопкою «СКАСУВАТИ»)
+void mini_ring_new(GtkWidget* bubble, GtkWidget* bar) {
+    g_mini_bubble = bubble; g_mini_bar = bar;
+    g_mini_ring = gtk_drawing_area_new();
+    gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(g_mini_ring), 20);
+    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(g_mini_ring), 20);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(g_mini_ring), ring_draw, nullptr, nullptr);
+    gtk_widget_set_valign(g_mini_ring, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_start(g_mini_ring, 8);
+    gtk_widget_set_visible(g_mini_ring, FALSE);
+    gtk_box_append(GTK_BOX(bubble), g_mini_ring);
+    GtkGesture* g = gtk_gesture_click_new();
+    g_signal_connect(g, "pressed", G_CALLBACK(+[](GtkGestureClick* c, int, double, double, gpointer) {
+        gtk_gesture_set_state(GTK_GESTURE(c), GTK_EVENT_SEQUENCE_CLAIMED); }), nullptr);
+    g_signal_connect(g, "released", G_CALLBACK(+[](GtkGestureClick* c, int, double, double, gpointer) {
+        gtk_gesture_set_state(GTK_GESTURE(c), GTK_EVENT_SEQUENCE_CLAIMED);
+        if (g_open && g_drop_mode) hide_pop(); else show_pop(g_mini_bubble, g_mini_bar, true); }), nullptr);
+    gtk_widget_add_controller(g_mini_ring, GTK_EVENT_CONTROLLER(g));
+    gtk_widget_set_cursor_from_name(g_mini_ring, "pointer");
+}
+static void ring_set(double frac, bool done) {
+    g_ring_frac = frac; g_ring_done = done;
+    if (g_ring) { gtk_widget_set_visible(g_ring, TRUE); gtk_widget_queue_draw(g_ring); }
+    if (g_mini_ring) {
+        gtk_widget_set_visible(g_mini_ring, TRUE); gtk_widget_queue_draw(g_mini_ring);
+        if (g_mini_hide) { g_source_remove(g_mini_hide); g_mini_hide = 0; }
+        if (done) g_mini_hide = g_timeout_add_seconds(5, [](gpointer) -> gboolean {
+            g_mini_hide = 0; if (g_mini_ring) gtk_widget_set_visible(g_mini_ring, FALSE); return G_SOURCE_REMOVE; }, nullptr);
+    }
+}
+
+static void drop_ui(const std::string& glyph,const std::string& title, const std::string& sub,
                     const std::string& status, bool sending) {
     gtk_label_set_text(GTK_LABEL(g_drop_glyph), glyph.c_str());
     gtk_label_set_text(GTK_LABEL(g_drop_title), title.c_str());
@@ -1255,6 +1398,8 @@ static void drop_ui(const std::string& glyph, const std::string& title, const st
     gtk_widget_set_visible(g_sh_allow, FALSE);
     gtk_widget_set_visible(g_qs_send, st == "installed" && !sending && !g_drop_files.empty());
     gtk_widget_set_visible(g_qs_cancel, sending);
+    if (g_ring) { g_ring_frac = 0; g_ring_done = false; gtk_widget_set_visible(g_ring, FALSE); }
+    if (g_mini_ring && !g_mini_hide) gtk_widget_set_visible(g_mini_ring, FALSE);
 }
 
 static void drop_reset() {
@@ -1360,6 +1505,7 @@ static void qs_send(GtkButton* = nullptr, gpointer = nullptr) {
 static void qs_cancel(GtkButton*, gpointer) {
     if (g_dv_proc) {
         bool pairing = g_dv_mode == "pair";
+        g_q_files.clear();
         dv_stop();
         if (pairing && !g_drop_files.empty()) sh_start();
         else if (pairing) drop_reset();
@@ -1587,6 +1733,7 @@ static void dv_rebuild() {
         g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer) {
             std::string id = (const char*)g_object_get_data(G_OBJECT(b), "id");
             std::string nm = (const char*)g_object_get_data(G_OBJECT(b), "name");
+            if (g_dv_proc && g_dv_mode == "push") return;   // відправка йде — не обриваємо
             if (g_drop_files.empty()) {
                 gtk_label_set_text(GTK_LABEL(g_drop_status), ("Киньте файл сюди — і натисніть на " + nm).c_str());
                 gtk_widget_set_visible(g_drop_status, TRUE);
@@ -1655,20 +1802,35 @@ static void dv_handle(const std::string& l) {
     } else if (l.rfind("PROG|", 0) == 0) {
         const char* cur = (const char*)g_object_get_data(G_OBJECT(g_drop_zone), "dv-cur");
         status(std::string("Надсилаю ") + (cur ? cur : "") + " · " + val + "%");
+        ring_set(std::atof(val.c_str()) / 100.0, false);
     } else if (l.rfind("DONE", 0) == 0) {
         std::string sub = sh_sub();
         g_drop_files.clear();
         g_dv_mode.clear();
+        if (!g_q_files.empty()) {                  // у черзі є файли — одразу відправляємо їх тому ж пристрою
+            g_drop_files = g_q_files; g_q_files.clear();
+            std::string id = g_dv_id, nm = who;
+            g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer d) -> gboolean {
+                auto* v = (std::pair<std::string, std::string>*)d;
+                if (!g_dv_proc) {
+                    g_object_set_data_full(G_OBJECT(g_drop_zone), "sh-sub",
+                        g_strdup((g_drop_files.size() == 1 ? fs_basename(g_drop_files[0]) : std::to_string(g_drop_files.size()) + " файлів").c_str()), g_free);
+                    dv_push(v->first, v->second);
+                }
+                delete v; return G_SOURCE_REMOVE; }, new std::pair<std::string, std::string>(id, nm), nullptr);
+            return;
+        }
         if (!g_open) {
             std::string c = "notify-send -a 'Mg Share' -i emblem-ok-symbolic " + std::string(g_shell_quote(("Надіслано на " + who).c_str())) +
                             " " + g_shell_quote(sub.c_str());
             g_spawn_command_line_async(c.c_str(), nullptr);
         }
-        drop_ui("\U000F012C", "НА «" + dv_upper(who) + "»", sub, "", false);
+        drop_ui("", "НА «" + dv_upper(who) + "»", sub, "", false);
+        ring_set(1.0, true);                       // кільце повне й зелене + галочка (замість гліфа)
         gtk_widget_add_css_class(g_drop_zone, "done");
         dv_finish_hide();
     } else if (l.rfind("ERROR|", 0) == 0) {
-        g_dv_mode.clear();
+        g_dv_mode.clear(); g_q_files.clear();
         drop_ui("\U000F0026", "НЕ ВИЙШЛО", sh_sub(),
                 val == "timeout" ? "«" + who + "» так і не відкрили за 15 хвилин" :
                 val == "auth"    ? "«" + who + "» більше не довіряє цьому ПК — з'єднайте заново" :
@@ -1720,7 +1882,7 @@ static std::string sh_check() {
 
 static void dv_push(const std::string& id, const std::string& name) {
     sh_stop(); dv_stop();
-    g_dv_target = name;
+    g_dv_target = name; g_dv_id = id;
     std::vector<std::string> args = {"push", id};
     for (auto& f : g_drop_files) args.push_back(f);
     gtk_widget_remove_css_class(g_drop_zone, "done");
@@ -1756,6 +1918,20 @@ static void dv_watch() {
 }
 
 static void drop_files(GSList* files) {
+    if (g_dv_proc && g_dv_mode == "push" && !g_dv_id.empty()) {   // іде відправка — ставимо в чергу, не обриваємо
+        int n = 0;
+        for (GSList* l = files; l; l = l->next) {
+            gchar* p = g_file_get_path(G_FILE(l->data));
+            if (p && g_file_test(p, G_FILE_TEST_IS_REGULAR)) { g_q_files.push_back(p); n++; }
+            g_free(p);
+        }
+        gtk_widget_remove_css_class(g_drop_zone, "hot");
+        if (n) {
+            gtk_label_set_text(GTK_LABEL(g_drop_status), ("У черзі: " + std::to_string(g_q_files.size()) + " — надішлю після поточного").c_str());
+            gtk_widget_set_visible(g_drop_status, TRUE);
+        }
+        return;
+    }
     g_drop_files.clear();
     goffset total = 0;
     for (GSList* l = files; l; l = l->next) {
@@ -1898,7 +2074,20 @@ static void build_drop() {
     gtk_widget_set_vexpand(g_drop_glyph, TRUE);
     gtk_widget_set_valign(g_drop_qr, GTK_ALIGN_CENTER);
     gtk_widget_set_vexpand(g_drop_qr, TRUE);
-    gtk_box_append(GTK_BOX(vis), g_drop_glyph);
+    g_ring = gtk_drawing_area_new();
+    gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(g_ring), 116);
+    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(g_ring), 116);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(g_ring), ring_draw, nullptr, nullptr);
+    gtk_widget_set_halign(g_ring, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(g_ring, GTK_ALIGN_CENTER);
+    gtk_widget_set_can_target(g_ring, FALSE);
+    gtk_widget_set_visible(g_ring, FALSE);
+    GtkWidget* ov = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(ov), g_drop_glyph);
+    gtk_overlay_add_overlay(GTK_OVERLAY(ov), g_ring);
+    gtk_widget_set_vexpand(ov, TRUE);
+    gtk_widget_set_valign(ov, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(vis), ov);
     gtk_box_append(GTK_BOX(vis), g_drop_qr);
     for (GtkWidget* w : {vis, g_drop_title, g_drop_sub, g_drop_pin}) gtk_box_append(GTK_BOX(g_drop_zone), w);
     gtk_box_append(GTK_BOX(g_drop_content), g_drop_zone);
@@ -2149,8 +2338,8 @@ static void show_pop(GtkWidget* bubble, GtkWidget* bar, bool drop = false) {
         gtk_widget_set_visible(g_content, FALSE);
     }
     g_drop_mode = drop;
-    // Під час перетягування не забираємо клавіатуру: Hyprland інакше обриває DnD
-    gtk_layer_set_keyboard_mode(GTK_WINDOW(g_win), drop ? GTK_LAYER_SHELL_KEYBOARD_MODE_NONE
+    // Не EXCLUSIVE (Hyprland обриває DnD), але ON_DEMAND: після кліку в попапі працює Esc
+    gtk_layer_set_keyboard_mode(GTK_WINDOW(g_win), drop ? GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND
                                                         : GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
     g_content = drop ? g_drop_content : g_main_content;
     g_W = drop ? g_drop_W : g_main_W;
@@ -2163,7 +2352,7 @@ static void show_pop(GtkWidget* bubble, GtkWidget* bar, bool drop = false) {
             { gtk_layer_set_monitor(GTK_WINDOW(g_win), mon); sysui::bb::set_monitor(mon); }
     capture_bubble(bubble, bar);
     // акцент і палітра — як у топбару / інсталятора
-    std::string acc = sysui::accent();
+    std::string acc = sysui::accent_ui();
     g_wv.set_accent(acc);                      // хвилі — у відтінку акценту (±8°), без мандрів по палітрі
     g_wv.hue_lo = -8; g_wv.hue_hi = 8;
     { pw::RGB c; if (pw::parse_hex(acc, c)) pw::rgb_hsl(c, g_acc_h, g_acc_s, g_acc_l); }
@@ -2234,7 +2423,9 @@ static void attach_drop(GtkWidget* bubble, GtkWidget* bar) {
 }  // namespace cpop
 
 // CSS блоку (додається до CSS_BASE топбару)
-static const char* clock_popover_css() { return R"(
+static const char* clock_popover_css() {
+    static std::string out;
+    static const char* dark = R"(
 .cp-card { background-color: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.06); border-radius: 16px; padding: 12px; }
 .cp-title, .cp-title label { font-family: "JetBrainsMono Nerd Font", monospace; font-weight: 800; font-size: 12px; letter-spacing: 1px; color: #f5f5f7; }
 .cp-src { font-family: "JetBrainsMono Nerd Font", monospace; font-weight: 800; font-size: 10px; letter-spacing: 1px; color: alpha(#f5f5f7, 0.5); }
@@ -2270,4 +2461,14 @@ button.cp-dv.online .cp-dv-glyph { color: #f5f5f7; }
 .cp-dv-av { border-radius: 999px; min-width: 30px; min-height: 30px; opacity: 0.55; }
 button.cp-dv.online .cp-dv-av { opacity: 1; }
 .cp-dv-name { font-family: "SF Pro Display", "Inter", sans-serif; font-size: 11px; color: alpha(#f5f5f7, 0.7); }
-)"; }
+)";
+    out = dark;
+    if (sysui::is_light_theme()) {
+        // світла тема: світлий текст → темний, прозорі-білі плашки → прозорі-чорні; акцентні лейбли кнопок лишаються білими
+        for (size_t p; (p = out.find("#f5f5f7")) != std::string::npos;) out.replace(p, 7, "#16161c");
+        out = sysui::lightify_css(out);
+        out += ".cp-card { background-color: rgba(0,0,0,0.045); border: 1px solid rgba(0,0,0,0.09); }\n";
+        out += ".cp-pxlbl.on-accent, button.cp-pxbtn.primary .cp-pxlbl { color: #ffffff; }\n";
+    }
+    return out.c_str();
+}

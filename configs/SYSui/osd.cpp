@@ -78,11 +78,13 @@ void update_music_ui() {
 
 // ================= CSS =================
 void apply_css() {
-    GtkCssProvider* provider = gtk_css_provider_new();
+    static GtkCssProvider* provider = nullptr;
+    bool first = !provider;
+    if (first) provider = gtk_css_provider_new();
     std::string css = R"(
         window { background: transparent; }
         * { font-family: "JetBrainsMono Nerd Font", "SF Pro Display", sans-serif; outline: none; }
-        
+
         .mus-box {
             background-color: rgba(20, 20, 20, 0.5); 
             border: 1px solid rgba(255, 255, 255, 0.2);
@@ -93,18 +95,21 @@ void apply_css() {
         .art-box {
             border-radius: 7px;
             margin-right: 10px;
-            min-width: 50px;
-            min-height: 50px;
-            max-width: 50px;
-            max-height: 50px;
+            min-width: 46px;
+            min-height: 46px;
+            max-width: 46px;
+            max-height: 46px;
             background-color: rgba(0,0,0,0.3);
         }
 
         .title-label { color: #ffffff; font-size: 12px; font-weight: 900; }
         .artist-label { color: rgba(255,255,255,0.75); font-size: 9px; font-weight: 600; }
     )";
-    gtk_css_provider_load_from_string(provider, css.c_str());
-    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk_css_provider_load_from_string(provider, sysui::lightify_css(css).c_str());
+    if (first) {
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        sysui::watch_light_theme(apply_css);
+    }
 }
 
 // ================= ОБРОБКА СОКЕТА =================
@@ -180,7 +185,7 @@ static void activate(GtkApplication* app, gpointer) {
 
     GtkWidget* osd_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(osd_box, "mus-box");
-    gtk_widget_set_size_request(osd_box, 200, 60);
+    gtk_widget_set_size_request(osd_box, sysui::OSD_WIDTH, sysui::OSD_HEIGHT);
     gtk_widget_set_halign(osd_box, GTK_ALIGN_CENTER);
 
     art_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);

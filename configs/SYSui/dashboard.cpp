@@ -627,6 +627,33 @@ static gboolean tick(gpointer) {
     return G_SOURCE_CONTINUE;
 }
 
+// ---------- плавна поява/зникнення (opacity вікна, ~200 мс) ----------
+static bool g_want = false;          // цільовий стан (true = показано/з'являється)
+static guint g_fade_id = 0;
+static double g_fade_from = 0, g_fade_to = 0; static gint64 g_fade_t0 = 0;
+static void fade_stop() {
+    if (g_fade_id) { gtk_widget_remove_tick_callback(g_win, g_fade_id); g_fade_id = 0; }
+}
+static void fade_to(double target) {
+    double cur = gtk_widget_get_opacity(g_win);
+    if (g_fade_id && g_fade_to == target) return;
+    fade_stop();
+    if (cur == target) { if (target == 0.0) { tick_stop(); gtk_widget_set_visible(g_win, FALSE); } return; }
+    g_fade_from = cur; g_fade_to = target; g_fade_t0 = 0;
+    g_fade_id = gtk_widget_add_tick_callback(g_win, [](GtkWidget* w, GdkFrameClock* fc, gpointer) -> gboolean {
+        gint64 t = gdk_frame_clock_get_frame_time(fc);
+        if (!g_fade_t0) g_fade_t0 = t;
+        double k = (t - g_fade_t0) / 200000.0;
+        if (k > 1) k = 1;
+        k = 1 - (1 - k) * (1 - k);  // ease-out
+        gtk_widget_set_opacity(w, g_fade_from + (g_fade_to - g_fade_from) * k);
+        if (t - g_fade_t0 < 200000) return G_SOURCE_CONTINUE;
+        g_fade_id = 0;
+        if (g_fade_to == 0.0) { tick_stop(); gtk_widget_set_visible(w, FALSE); }
+        return G_SOURCE_REMOVE;
+    }, nullptr, nullptr);
+}
+
 // ---------- видимість: лише робочий стіл 1 ----------
 static void update_vis() {
     if (g_preview) return;
@@ -644,7 +671,7 @@ static void update_vis() {
             GdkMonitor* m = GDK_MONITOR(g_list_model_get_item(ms, i));
             const char* c = gdk_monitor_get_connector(m);
             if (c && mon == c) {
-                if (gtk_widget_get_visible(g_win)) gtk_widget_set_visible(g_win, FALSE);
+                if (gtk_widget_get_visible(g_win)) { fade_stop(); g_want = false; tick_stop(); gtk_widget_set_visible(g_win, FALSE); }
                 gtk_layer_set_monitor(GTK_WINDOW(g_win), m);
                 g_monitor = mon;
             }
@@ -652,14 +679,17 @@ static void update_vis() {
         }
     }
     gtk_layer_set_layer(GTK_WINDOW(g_win), GTK_LAYER_SHELL_LAYER_BOTTOM);  // як віджети робочого столу: завжди під вікнами
-    if (show == (bool)gtk_widget_get_visible(g_win)) return;
+    if (show == g_want && show == (bool)gtk_widget_get_visible(g_win)) return;
+    if (!show && !gtk_widget_get_visible(g_win)) { g_want = false; return; }
     if (show) {
         if (sysui::file_mtime_ns(cfg_path()) != g_cfg_mtime) { reload(); if (!cfg_enabled()) return; }
-        gtk_widget_set_visible(g_win, TRUE);
-        tick_start();
+        g_want = true;
+        if (!gtk_widget_get_visible(g_win)) { gtk_widget_set_opacity(g_win, 0.0); gtk_widget_set_visible(g_win, TRUE); }
+        if (!g_tick) tick_start();
+        fade_to(1.0);
     } else {
-        tick_stop();
-        gtk_widget_set_visible(g_win, FALSE);
+        g_want = false;
+        fade_to(0.0);   // після згасання: tick_stop + set_visible(FALSE)
     }
 }
 

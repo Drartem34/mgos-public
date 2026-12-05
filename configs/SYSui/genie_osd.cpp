@@ -20,6 +20,7 @@
 #include <initializer_list>
 #include <cstdio>
 #include <cstdlib>
+#include <malloc.h>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -72,6 +73,7 @@ static void hide_all() {
     if (tick_id) { gtk_widget_remove_tick_callback(area, tick_id); tick_id = 0; }
     gtk_widget_set_visible(win, FALSE);   // unmap → буфер віддано, кадрів нема
     if (tex) { g_object_unref(tex); tex = nullptr; }
+    malloc_trim(0);   // знімок вікна (до 4K RGBA) — віддати ОС одразу, не чекати виходу через 90 с
     idle_arm();
 }
 
@@ -278,6 +280,7 @@ int main() {
     const char* r = getenv("GSK_RENDERER");
     if (r && !strcmp(r, "cairo")) unsetenv("GSK_RENDERER");
     setvbuf(stdout, nullptr, _IONBF, 0);
+    mallopt(M_ARENA_MAX, 2); mallopt(M_TRIM_THRESHOLD, 128 * 1024);   // RAM: потоки Vulkan-драйвера не роздувають heap
     gtk_init();
     GtkCssProvider* css = gtk_css_provider_new();
     gtk_css_provider_load_from_string(css, "window.genie { background: transparent; }");

@@ -45,7 +45,7 @@ static int read_int(const std::string& p, int def = 0) { std::string s = read_li
 
 // ================= CSS =================
 static void apply_css() {
-    std::string accent = sysui::accent();
+    std::string accent = sysui::accent_ui();
     bool light = sysui::is_light_theme();
     std::string bg = light ? "rgba(245,245,245,0.72)" : sysui::rgba(sysui::wal_color("--background", "#141414"), 0.55);
     std::string fg = light ? "#1a1a1a" : sysui::wal_color("--foreground", "#ffffff");
@@ -241,7 +241,7 @@ static void activate(GtkApplication* app, gpointer) {
 
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(box, "bri-box");
-    gtk_widget_set_size_request(box, 200, 60);
+    gtk_widget_set_size_request(box, sysui::OSD_WIDTH, sysui::OSD_HEIGHT);
     gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
     g_icon = gtk_label_new("\U000F00E0");
     gtk_widget_add_css_class(g_icon, "bri-icon");

@@ -108,6 +108,7 @@ static void load_history() {
             }
             if (!make_displayable(icon).empty()) icon = make_displayable(icon);
             else icon = find_icon_for_class(id);   // збережена назва не малюється — шукаємо заново
+            { std::string fi = find_icon_for_class(id); if (!fi.empty() && fi != "application-x-executable") icon = fi; }   // іконка з теми — понад збережену
             recent_apps.push_back({id, icon, exec_cmd});
         }
     }
@@ -327,6 +328,8 @@ static std::string find_icon_for_class(const std::string& wm_class) {
     }
     if (r.empty() && !exe.empty()) r = icon_near_exe(exe, {cls, exe_base, cls.substr(cls.find_last_of('.') + 1)});
     if (r.empty() && !exe_base.empty()) r = make_displayable(exe_base);
+    // іконка з пакета теми має перевагу: .desktop може вказувати на власну (spotify-launcher), якої в темі нема, а spotify.svg — є
+    if (cls.rfind("steam_app_", 0) != 0 && r != cls && icon_displayable(cls)) r = cls;   // іконка з пака теми має перевагу над hicolor/.desktop
     if (r.empty()) r = "application-x-executable";   // не «перекреслена» іконка, а звичайна «програма»
     // без pid ще можемо дізнатись більше пізніше — не кешуємо «запасну» назавжди
     if (pid > 0 || r != "application-x-executable") icon_cache[cls] = r;
@@ -451,6 +454,7 @@ static std::vector<RecentApp> load_open_snapshot() {
                 std::string app_id = id.substr(10);
                 exec_cmd = "steam -applaunch " + app_id;
             }
+            { std::string fi = find_icon_for_class(id); if (!fi.empty() && fi != "application-x-executable") icon = fi; }   // іконка з теми — понад збережену
             result.push_back({id, icon, exec_cmd});
         }
     }
@@ -523,6 +527,7 @@ struct DockState;
 static gboolean update_dock(gpointer user_data);
 static void files_schedule();
 static DockState* g_dock_state = nullptr;
+static GtkWidget *g_sys_box = nullptr, *g_sys_sep = nullptr;   // CPU/RAM у доку (dock_sysmon)
 namespace genie { static void grow_expect(const std::string& id); static void grow_restore(const std::string& addr); }   // запуск з доку → вікно росте з іконки (dock_genie.h)
 static bool g_genie_force_dock = false;   // жест «3 пальці вниз» триває → док видно (dock_genie.h)
 static bool stash_is_open();   // Сховище відкрите → док завжди видно (визначено нижче)
@@ -812,6 +817,90 @@ static void on_recent_middle_click(GtkGestureClick* gesture, int, double, double
     if (g_dock_state) g_idle_add(update_dock, g_dock_state);
 }
 
+// ===================== ПОПАП ВІКОН ЗАСТОСУНКУ (при наведенні, ≥2 вікон) =====================
+// Знімків вікон немає (без headless-виходів/демонів) → запасний варіант: іконка + заголовок.
+struct WinHover { GtkWidget* btn = nullptr; GtkWidget* pop = nullptr; guint show_t = 0, hide_t = 0; };
+
+static void winpop_cancel(WinHover* h) {
+    if (h->show_t) { g_source_remove(h->show_t); h->show_t = 0; }
+    if (h->hide_t) { g_source_remove(h->hide_t); h->hide_t = 0; }
+}
+static void winpop_close(WinHover* h) {
+    if (h->pop) { gtk_popover_popdown(GTK_POPOVER(h->pop)); gtk_widget_unparent(h->pop); h->pop = nullptr; }
+}
+static void winpop_schedule_hide(WinHover* h) {
+    if (h->show_t) { g_source_remove(h->show_t); h->show_t = 0; }
+    if (h->hide_t) g_source_remove(h->hide_t);
+    h->hide_t = g_timeout_add(350, [](gpointer p) -> gboolean {
+        auto* h = static_cast<WinHover*>(p); h->hide_t = 0; winpop_close(h); return G_SOURCE_REMOVE; }, h);
+}
+static void winpop_cancel_hide(WinHover* h) {
+    if (h->hide_t) { g_source_remove(h->hide_t); h->hide_t = 0; }
+}
+static void winpop_show(WinHover* h) {
+    const char* js = (const char*)g_object_get_data(G_OBJECT(h->btn), "wins");
+    json wins = js ? json::parse(js, nullptr, false) : json();
+    if (!wins.is_array() || wins.size() < 2) return;
+    winpop_close(h);
+    const char* app = (const char*)g_object_get_data(G_OBJECT(h->btn), "app-id");
+    std::string icon = app ? find_icon_for_class(app) : "";
+    GtkWidget* pop = gtk_popover_new();
+    gtk_widget_set_parent(pop, h->btn);
+    gtk_popover_set_autohide(GTK_POPOVER(pop), FALSE);
+    gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
+    gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_TOP);
+    gtk_widget_add_css_class(pop, "stash-pop");
+    GtkWidget* v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    for (auto& w : wins) {
+        std::string addr = w.value("address", ""), title = w.value("title", "");
+        if (title.empty()) title = app ? app : "";
+        GtkWidget* row = gtk_button_new();
+        gtk_widget_add_css_class(row, "win-row");
+        GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_box_append(GTK_BOX(hb), make_icon(icon, 28));
+        GtkWidget* lb = gtk_label_new(title.c_str());
+        gtk_label_set_ellipsize(GTK_LABEL(lb), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(lb), 34);
+        gtk_label_set_xalign(GTK_LABEL(lb), 0);
+        gtk_box_append(GTK_BOX(hb), lb);
+        gtk_button_set_child(GTK_BUTTON(row), hb);
+        g_object_set_data_full(G_OBJECT(row), "addr", g_strdup(addr.c_str()), g_free);
+        g_object_set_data(G_OBJECT(row), "stashed", GINT_TO_POINTER(w.value("stashed", false) ? 1 : 0));
+        g_object_set_data(G_OBJECT(row), "hover", h);
+        g_signal_connect(row, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer) {
+            const char* a = (const char*)g_object_get_data(G_OBJECT(b), "addr");
+            auto* h = (WinHover*)g_object_get_data(G_OBJECT(b), "hover");
+            if (a && *a) {
+                if (g_object_get_data(G_OBJECT(b), "stashed")) stash_restore(a);   // згорнуте → повернути
+                else sysui::hypr_request(std::string("dispatch focuswindow address:") + a);   // сам перемкне стіл
+            }
+            winpop_cancel(h); winpop_close(h);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(v), row);
+    }
+    gtk_popover_set_child(GTK_POPOVER(pop), v);
+    GtkEventController* mc = gtk_event_controller_motion_new();
+    g_signal_connect(mc, "enter", G_CALLBACK(+[](GtkEventControllerMotion*, double, double, gpointer p) { winpop_cancel_hide((WinHover*)p); }), h);
+    g_signal_connect(mc, "leave", G_CALLBACK(+[](GtkEventControllerMotion*, gpointer p) { winpop_schedule_hide((WinHover*)p); }), h);
+    gtk_widget_add_controller(pop, mc);
+    h->pop = pop;
+    gtk_popover_popup(GTK_POPOVER(pop));
+}
+static void winpop_attach(GtkWidget* btn) {
+    auto* h = new WinHover(); h->btn = btn;
+    g_object_set_data_full(G_OBJECT(btn), "winhover", h, [](gpointer p) {
+        auto* h = static_cast<WinHover*>(p); winpop_cancel(h); winpop_close(h); delete h; });
+    GtkEventController* mc = gtk_event_controller_motion_new();
+    g_signal_connect(mc, "enter", G_CALLBACK(+[](GtkEventControllerMotion*, double, double, gpointer p) {
+        auto* h = (WinHover*)p; winpop_cancel_hide(h);
+        if (h->pop || h->show_t) return;
+        h->show_t = g_timeout_add(250, [](gpointer p) -> gboolean {
+            auto* h = static_cast<WinHover*>(p); h->show_t = 0; winpop_show(h); return G_SOURCE_REMOVE; }, h);
+    }), h);
+    g_signal_connect(mc, "leave", G_CALLBACK(+[](GtkEventControllerMotion*, gpointer p) { winpop_schedule_hide((WinHover*)p); }), h);
+    gtk_widget_add_controller(btn, mc);
+}
+
 // ===================== СТАН ДОКА =====================
 
 struct DockState {
@@ -830,6 +919,20 @@ struct DockState {
 };
 
 // ===================== ОНОВЛЕННЯ ДОКА =====================
+
+
+// Кількість крапок під іконкою = кількість вікон програми (клас .mac-dot, до 6)
+static void win_dots_set(GtkWidget* box, int n) {
+    n = std::max(1, std::min(n, 6));
+    int have = 0;
+    for (GtkWidget* c = gtk_widget_get_first_child(box); c; c = gtk_widget_get_next_sibling(c)) have++;
+    while (have > n) { gtk_box_remove(GTK_BOX(box), gtk_widget_get_last_child(box)); have--; }
+    while (have < n) {
+        GtkWidget* d = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_add_css_class(d, "mac-dot");
+        gtk_box_append(GTK_BOX(box), d); have++;
+    }
+}
 
 static gboolean update_dock(gpointer user_data) {
     auto* state = static_cast<DockState*>(user_data);
@@ -862,6 +965,7 @@ static gboolean update_dock(gpointer user_data) {
 
     std::map<std::string, AppInfo> new_apps;
     std::vector<std::string> order;
+    std::map<std::string, json> wins_by;   // клас → вікна (адреса, заголовок) для лічильника і попапу
 
     for (auto& w : sorted_clients) {
         std::string cls     = to_lower(w.value("class", ""));
@@ -873,6 +977,8 @@ static gboolean update_dock(gpointer user_data) {
         if (cls.empty()) continue;
         if (!g_cls_pid.count(cls)) g_cls_pid[cls] = pid;
         bool stashed = w.value("workspace", json::object()).value("name", "") == DOCK_STASH;
+        { json& arr = wins_by[cls]; if (!arr.is_array()) arr = json::array();
+          arr.push_back({{"address", addr}, {"title", w.value("title", "")}, {"stashed", stashed}}); }
 
         if (new_apps.find(cls) == new_apps.end()) {
             AppInfo info;
@@ -949,12 +1055,15 @@ static gboolean update_dock(gpointer user_data) {
             GtkWidget* icon = make_icon(info.icon_name, g_icon_size);
             gtk_box_append(GTK_BOX(vbox), icon);
             
-            GtkWidget* dot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-            gtk_widget_add_css_class(dot, "mac-dot");
-            gtk_widget_set_halign(dot, GTK_ALIGN_CENTER);
-            gtk_box_append(GTK_BOX(vbox), dot);
-            
+            GtkWidget* cnt = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);   // крапки: 1 вікно = 1 крапка
+            gtk_widget_add_css_class(cnt, "win-dots");
+            gtk_widget_set_halign(cnt, GTK_ALIGN_CENTER);
+            win_dots_set(cnt, 1);
+            g_object_set_data(G_OBJECT(btn), "count-label", cnt);
+            gtk_box_append(GTK_BOX(vbox), cnt);
+
             gtk_button_set_child(GTK_BUTTON(btn), vbox);
+            winpop_attach(btn);
 
             gtk_widget_set_tooltip_text(btn, info.name.c_str());
             gtk_widget_set_cursor_from_name(btn, "pointer");
@@ -989,6 +1098,13 @@ static gboolean update_dock(gpointer user_data) {
             g_object_set_data(G_OBJECT(btn), "is-active", GINT_TO_POINTER(info.is_active ? 1 : 0));
             if (info.minimized) gtk_widget_add_css_class(btn, "minimized");
             else gtk_widget_remove_css_class(btn, "minimized");
+        }
+        {
+            GtkWidget* btn = state->current_items[cls];
+            const json& arr = wins_by[cls];
+            g_object_set_data_full(G_OBJECT(btn), "wins", g_strdup(arr.dump().c_str()), g_free);
+            if (GtkWidget* cnt = (GtkWidget*)g_object_get_data(G_OBJECT(btn), "count-label"))
+                win_dots_set(cnt, (int)arr.size());
         }
     }
 
@@ -1072,10 +1188,12 @@ static gboolean update_workspace(gpointer user_data) {
 }
 
 // ===================== SYS MONITOR =====================
-struct SysWidgets { GtkWidget* cpu; GtkWidget* ram; };
+struct SysWidgets { GtkWidget* cpu; GtkWidget* ram; GtkWidget* window; };
+static SysWidgets* g_sw = nullptr;
 
 static gboolean update_sysmon(gpointer user_data) {
     auto* sw = static_cast<SysWidgets*>(user_data);
+    if ((sw->window && !gtk_widget_get_visible(sw->window)) || !sysui::settings().dock_sysmon) return G_SOURCE_CONTINUE;
     {
         std::ifstream f("/proc/stat");
         std::string line;
@@ -1126,7 +1244,10 @@ static std::atomic<int> cursor_y{0};
 // Поки активне fullscreen-вікно, позиція курсора не потрібна — опитуємо рідше.
 static void poll_cursor_thread() {
     while (true) {
-        if (g_fullscreen) { std::this_thread::sleep_for(std::chrono::milliseconds(500)); continue; }
+        if (g_fullscreen || (sysui::settings().dock_reserve && !sysui::settings().dock_minimize_drag)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            continue;
+        }
         std::string pos_raw = sysui::hypr_request("cursorpos");
         int cx = 0, cy = 0;
         if (sscanf(pos_raw.c_str(), "%d, %d", &cx, &cy) == 2) {
@@ -1188,6 +1309,7 @@ static gboolean check_autohide(gpointer user_data) {
     if (should_show != last_shown) {
         gtk_widget_set_visible(d->window, should_show);
         last_shown = should_show;
+        if (should_show && g_sw) update_sysmon(g_sw);
     }
 
     // «Сховати на док»: вікно тягнуть мишею (рухається разом із курсором) і відпускають над доком
@@ -1221,6 +1343,13 @@ static gboolean check_autohide(gpointer user_data) {
     } else { following = false; last_wx = INT_MIN; }
     last_cx = cx; last_cy = cy;
 
+    static int cur_ms = 150;
+    int want_ms = (g_fullscreen || (reserve && !near_bottom && !following) || (should_show && over_dock && !following)) ? 500 : 150;
+    if (want_ms != cur_ms) {
+        cur_ms = want_ms;
+        g_timeout_add(cur_ms, check_autohide, d);
+        return G_SOURCE_REMOVE;
+    }
     return G_SOURCE_CONTINUE;
 }
 
@@ -1277,8 +1406,13 @@ window, window.background {
                 box-shadow 0.3s cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
-.dock-item image { filter: grayscale(0%) opacity(100%); transition: filter 0.35s ease; }
-.dock-item.minimized image { filter: grayscale(100%) opacity(55%) brightness(90%); }
+.dock-item image, .dock-item picture { filter: grayscale(0%) opacity(100%); transition: filter 0.35s ease; }
+.dock-item.minimized image, .dock-item.minimized picture { filter: grayscale(100%) opacity(55%) brightness(90%); }
+/* 3D як у macOS: тінь іде по альфі самої іконки (drop-shadow), а не по кнопці.
+   picture — іконки з файлу (GtkPicture), раніше селектор їх пропускав → без тіні.
+   Блік — 1px зверху по контуру, тінь — щільна контактна + м'яка ширша нижче. */
+window.fx3d .dock-item image, window.fx3d .dock-item picture { filter: drop-shadow(0 -1px 0 rgba(255,255,255,0.22)) drop-shadow(0 1px 1px rgba(0,0,0,0.55)) drop-shadow(0 4px 4px rgba(0,0,0,0.50)); }
+window.fx3d .dock-item.minimized image, window.fx3d .dock-item.minimized picture { filter: grayscale(100%) opacity(55%) brightness(90%) drop-shadow(0 1px 1px rgba(0,0,0,0.35)) drop-shadow(0 4px 4px rgba(0,0,0,0.25)); }
 .stash-btn { padding: 0 6px; }
 .stash-glyph { font-family: "JetBrainsMono Nerd Font"; font-size: 22px; opacity: 0.85; }
 #dock-stash { background: transparent; }
@@ -1309,6 +1443,10 @@ button.card-btn:hover { background: rgba(255,255,255,0.28); }
 .running .mac-dot {
     background-color: rgba(255, 255, 255, 0.5);
 }
+.win-count { font-size: 10px; font-weight: 700; color: rgba(255,255,255,0.6); margin: 0; min-height: 9px; }
+.active .win-count { color: $ACCENT; }
+.win-row { padding: 6px 10px; border-radius: 12px; background: transparent; border: none; font-size: 13px; }
+.win-row:hover { background: rgba(255,255,255,0.14); }
 
 .active .mac-dot {
     background-color: $ACCENT;
@@ -1355,7 +1493,7 @@ scrollbar, scrollbar slider {
 )";
 
 static std::string CSS_DARK_TEMPLATE = R"(
-.dock-wrapper { background-color: $DOCK_BG; border-color: $DOCK_BORDER; border-width: $DOCK_BW; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+.dock-wrapper { background-color: $DOCK_BG; border-color: $DOCK_BORDER; border-width: $DOCK_BW; box-shadow: none; }
 .dock-separator { background: rgba(255,255,255,0.20); }
 .sys-monitor { background: transparent; }
 .sys-text { color: $ACCENT; }
@@ -1363,7 +1501,7 @@ static std::string CSS_DARK_TEMPLATE = R"(
 )";
 
 static std::string CSS_LIGHT_TEMPLATE = R"(
-window.light-theme .dock-wrapper { background-color: $DOCK_BG_LIGHT; border-color: $DOCK_BORDER_LIGHT; border-width: $DOCK_BW; box-shadow: 0 4px 20px rgba(0,0,0,0.15); }
+window.light-theme .dock-wrapper { background-color: $DOCK_BG_LIGHT; border-color: $DOCK_BORDER_LIGHT; border-width: $DOCK_BW; box-shadow: none; }
 window.light-theme .dock-separator { background: rgba(0,0,0,0.15); }
 window.light-theme .sys-monitor { background: transparent; }
 window.light-theme .sys-text { color: $ACCENT_LIGHT; }
@@ -1455,7 +1593,7 @@ static std::string build_themed_css() {
     std::string accent     = sysui::accent();   // єдиний акцент для всіх модулів
     std::string accent_a30 = hex_to_rgba(accent, "0.30");
 
-    std::string accent_light       = darken_for_contrast(accent);
+    std::string accent_light       = sysui::accent_for_light(accent);
     std::string accent_light_a30   = hex_to_rgba(accent_light, "0.30");
 
     auto fill = [&](std::string tmpl) -> std::string {
@@ -1571,6 +1709,12 @@ static gboolean reload_wal_timer(gpointer) {
     if (g_window) {
         if (mag_max() > 1.0) gtk_widget_add_css_class(g_window, "magnify");
         else gtk_widget_remove_css_class(g_window, "magnify");
+        if (sysui::settings().dock_fx3d) gtk_widget_add_css_class(g_window, "fx3d");
+        else gtk_widget_remove_css_class(g_window, "fx3d");
+    }
+    if (g_sys_box) {
+        bool on = sysui::settings().dock_sysmon;
+        gtk_widget_set_visible(g_sys_box, on); gtk_widget_set_visible(g_sys_sep, on);
     }
     if (g_dock_state) update_dock(g_dock_state);   // «недавні програми» вмикаються/вимикаються наживо
     int want = sysui::settings().dock_icon_size;
@@ -2714,7 +2858,8 @@ static void activate(GtkApplication* app, gpointer) {
     gtk_widget_set_visible(g_files_box, FALSE);
     gtk_box_append(GTK_BOX(wrapper), g_files_sep);
     gtk_box_append(GTK_BOX(wrapper), g_files_box);
-    gtk_box_append(GTK_BOX(wrapper), make_sep());
+    g_sys_sep = make_sep();
+    gtk_box_append(GTK_BOX(wrapper), g_sys_sep);
 #if 0   // кнопку «Сховище» прибрано з доку — простір відкривається Super+A
     {   // кнопка «Сховище»
         GtkWidget* sb = gtk_button_new();
@@ -2728,6 +2873,7 @@ static void activate(GtkApplication* app, gpointer) {
         gtk_box_append(GTK_BOX(wrapper), sb);
     }
 #endif
+    g_sys_box = sys_box;
     gtk_box_append(GTK_BOX(wrapper), sys_box);
     g_unix_signal_add(SIGUSR1, [](gpointer) -> gboolean { stash_toggle(); return G_SOURCE_CONTINUE; }, nullptr);
     // SIGUSR2: Alt+Tab (ignis/switcher.py) просить повернути сховане вікно на стіл; адреса — у $XDG_RUNTIME_DIR/mgos-dock-restore
@@ -2795,19 +2941,21 @@ static void activate(GtkApplication* app, gpointer) {
     update_workspace(ws_label);
     files_init();
 
-    auto* sw = new SysWidgets{cpu_label, ram_label};
+    auto* sw = new SysWidgets{cpu_label, ram_label, window};
+    g_sw = sw;
     update_sysmon(sw);
-    g_timeout_add(2000, update_sysmon, sw);
+    g_timeout_add_seconds(5, update_sysmon, sw);
 
     auto* ahd = new AutohideData{revealer, window};
     g_timeout_add(150, check_autohide, ahd);
 
     auto* twd = new ThemeWatchData{window};
     check_theme(twd);  
-    g_timeout_add(2000, check_theme, twd);
-
     reload_wal_timer(nullptr);
-    g_timeout_add(2000, reload_wal_timer, nullptr);
+    sysui::on_theme_change([twd]() {
+        check_theme(twd);
+        reload_wal_timer(nullptr);
+    });
 
     gtk_window_present(GTK_WINDOW(window));
     genie::init();   // три пальці вниз → вікно в док

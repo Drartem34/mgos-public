@@ -352,7 +352,7 @@ button.clip-del:hover { background-color: rgba(255,69,58,0.9); color: white; }
 scrollbar { background: transparent; }
 scrollbar slider { min-width: 5px; background-color: )" + (light ? "rgba(0,0,0,0.25)" : "rgba(255,255,255,0.22)") + R"(; border-radius: 99px; }
 )";
-    std::string a = sysui::accent();
+    std::string a = sysui::accent_ui();
     auto rep = [&](const std::string& k, const std::string& v) {
         size_t p = 0;
         while ((p = css.find(k, p)) != std::string::npos) { css.replace(p, k.size(), v); p += v.size(); }
@@ -406,7 +406,14 @@ static gboolean on_key_pressed(GtkEventControllerKey*, guint keyval, guint, GdkM
 }
 
 static void on_window_show(GObject*, GParamSpec*, gpointer) {
-    if (!gtk_widget_get_visible(clip_window)) return;
+    if (!gtk_widget_get_visible(clip_window)) {
+        // RAM: список (до 150 рядків + мініатюри 680×240) при показі все одно будується заново — сховане не тримаємо
+        g_timeout_add(300, [](gpointer) -> gboolean {
+            if (!gtk_widget_get_visible(clip_window)) { gtk_list_box_remove_all(GTK_LIST_BOX(list_box)); sysui::trim(); }
+            return G_SOURCE_REMOVE;
+        }, nullptr);
+        return;
+    }
     shown_at = g_get_monotonic_time();
     // куди потім вставляти: вікно, активне в момент відкриття
     target_addr.clear(); target_class.clear();

@@ -147,7 +147,9 @@ void update_notify_ui() {
 
 // ================= CSS =================
 void apply_css() {
-    GtkCssProvider* provider = gtk_css_provider_new();
+    static GtkCssProvider* provider = nullptr;
+    bool first = !provider;
+    if (first) provider = gtk_css_provider_new();
     std::string css = R"(
         window { background: transparent; }
         * { font-family: "JetBrainsMono Nerd Font", "SF Pro Display", sans-serif; outline: none; border: none; }
@@ -163,8 +165,11 @@ void apply_css() {
         .body-label { color: rgba(255, 255, 255, 0.72); font-size: 9px; font-weight: 500; }
     )";
     
-    gtk_css_provider_load_from_string(provider, css.c_str());
-    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk_css_provider_load_from_string(provider, sysui::lightify_css(css).c_str());
+    if (first) {
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        sysui::watch_light_theme(apply_css);
+    }
 }
 
 // ================= ОБРОБКА СОКЕТА =================

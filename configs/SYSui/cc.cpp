@@ -193,7 +193,7 @@ static void poll_status();
 // ============================================================================
 static std::string build_css() {
     const auto& st = sysui::settings();
-    std::string A = sysui::accent();
+    std::string A = sysui::accent_ui();
     double op = st.cc_opacity / 100.0;
 
     std::string css = R"CSS(
@@ -2136,6 +2136,26 @@ static GtkWidget* notif_card(const Notif& n) {
     gtk_box_append(GTK_BOX(card), x);
     gtk_revealer_set_child(GTK_REVEALER(rev), card);
     g_object_set_data(G_OBJECT(rev), "nid", GINT_TO_POINTER(n.id));
+    {   // клік по картці з посиланням (Mg Share з телефона тощо) → відкрити в браузері
+        std::string txt = n.title + " " + n.body;
+        size_t p = txt.find("http://");
+        size_t p2 = txt.find("https://");
+        if (p == std::string::npos || (p2 != std::string::npos && p2 < p)) p = p2;
+        if (p != std::string::npos) {
+            size_t e = txt.find_first_of(" \t\n\"'<>", p);
+            std::string url = txt.substr(p, e == std::string::npos ? e : e - p);
+            for (size_t a; (a = url.find("&amp;")) != std::string::npos;) url.replace(a, 5, "&");
+            while (!url.empty() && strchr(".,);!?", url.back())) url.pop_back();
+            gtk_widget_set_cursor_from_name(card, "pointer");
+            GtkGesture* g = gtk_gesture_click_new();
+            g_object_set_data_full(G_OBJECT(g), "url", g_strdup(url.c_str()), g_free);
+            g_signal_connect(g, "released", G_CALLBACK(+[](GtkGestureClick* g, int, double, double, gpointer) {
+                const char* u = (const char*)g_object_get_data(G_OBJECT(g), "url");
+                if (u) g_spawn_command_line_async((std::string("xdg-open '") + u + "'").c_str(), nullptr);
+            }), nullptr);
+            gtk_widget_add_controller(card, GTK_EVENT_CONTROLLER(g));
+        }
+    }
     g_signal_connect(x, "clicked", G_CALLBACK(+[](GtkButton*, gpointer r) {
         GtkWidget* rev = GTK_WIDGET(r);
         notif_dismiss(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(rev), "nid")));

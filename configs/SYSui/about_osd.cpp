@@ -134,7 +134,7 @@ static void update_anim_css() {
 //  CSS
 // ============================================================================
 static void apply_css() {
-    std::string A = sysui::accent();
+    std::string A = sysui::accent_ui();
     double h, s, l; rgb_hsl(hex_rgb(A), h, s, l);
     g_wv.set_accent(A);
     if (sysui::settings().accent_mode != "custom") g_wv.set_palette_css(sysui::wal_css_path());
@@ -208,7 +208,28 @@ button.btn:disabled { opacity: 0.55; }
     char hov[8]; snprintf(hov, sizeof hov, "#%02x%02x%02x", (int)(hv.r * 255), (int)(hv.g * 255), (int)(hv.b * 255));
     rep("@PANEL@", panel); rep("@ACCENT_SOFT@", sysui::rgba(A, 0.18)); rep("@ACCENT_A50@", sysui::rgba(A, 0.5));
     rep("@ACCENT_HOVER@", hov); rep("@ACCENT@", A);
-    gtk_css_provider_load_from_string(g_css, css.c_str());
+    if (sysui::is_light_theme()) {
+        // світла тема: біле скло з блюром, темний текст; шапка (піксельні хвилі) лишається темною з білим текстом
+        for (size_t p; (p = css.find("#f5f5f7")) != std::string::npos;) css.replace(p, 7, "#1d1d1f");
+        for (size_t p; (p = css.find(panel)) != std::string::npos;) css.replace(p, panel.size(), "rgba(250,250,253,0.74)");
+        css += R"CSS(
+.about-card { border: 1px solid rgba(255,255,255,0.7); box-shadow: 0 24px 60px rgba(0,0,0,0.22), inset 0 1px 0 rgba(255,255,255,0.9); }
+.chip, .chip label { color: #ffffff; }
+.title, .subtitle, .title label, .subtitle label { color: #101016; text-shadow: 0 0 6px rgba(255,255,255,0.95), 0 0 14px rgba(255,255,255,0.8); }
+.chip { background-color: rgba(10,10,14,0.55); border-color: rgba(255,255,255,0.25); }
+.count.ok { background-color: rgba(30,170,100,0.18); color: #167a48; }
+.upd-box { background-color: rgba(0,0,0,0.05); }
+.tile { background-color: rgba(255,255,255,0.55); border-color: rgba(0,0,0,0.07); }
+.kv { background-color: rgba(0,0,0,0.045); }
+button.btn { background-color: rgba(0,0,0,0.07); color: #1d1d1f; }
+button.btn:hover { background-color: rgba(0,0,0,0.12); }
+button.btn.primary, button.btn.primary label, .badge, .count.has { color: #ffffff; }
+progressbar trough { background-color: rgba(0,0,0,0.10); }
+)CSS";
+        gtk_css_provider_load_from_string(g_css, css.c_str());
+        return;
+    }
+    gtk_css_provider_load_from_string(g_css, sysui::lightify_css(css).c_str());
 }
 
 // ============================================================================
