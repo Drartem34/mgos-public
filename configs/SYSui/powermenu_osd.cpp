@@ -63,7 +63,7 @@ void reload_wal_colors() {
         std::string v;
         if (!(v = parse_css_var(line, "--color5")).empty()) g_wal.accent = v;
     }
-    g_wal.accent = sysui::accent();  // єдиний акцент для всіх модулів
+    g_wal.accent = sysui::accent_ui();  // єдиний акцент для всіх модулів
 }
 
 // ================= CSS ТА АНІМАЦІЇ =================
@@ -74,7 +74,7 @@ void apply_css() {
     std::string scheme = exec("gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null");
     bool is_light = (scheme.find("prefer-light") != std::string::npos);
 
-    std::string card_bg = is_light ? "rgba(245, 245, 245, 0.4)" : "rgba(20, 20, 20, 0.4)";
+    std::string card_bg = is_light ? "rgba(245, 245, 247, 0.78)" : "rgba(20, 20, 20, 0.4)";
     std::string text_fg = is_light ? "#1a1a1a" : "#ffffff";
     std::string btn_bg = is_light ? "rgba(0, 0, 0, 0.05)" : "rgba(255, 255, 255, 0.05)";
     std::string btn_border = is_light ? "rgba(0, 0, 0, 0.1)" : "rgba(255, 255, 255, 0.1)";

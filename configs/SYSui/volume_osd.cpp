@@ -54,7 +54,7 @@ void reload_wal_colors() {
         if (!(v = parse_css_var(line, "--background")).empty()) g_wal.bg = v;
         if (!(v = parse_css_var(line, "--foreground")).empty()) g_wal.fg = v;
     }
-    g_wal.accent = sysui::accent();  // єдиний акцент для всіх модулів
+    g_wal.accent = sysui::accent_ui();  // єдиний акцент для всіх модулів
 }
 
 // ================= ЛОГІКА =================
@@ -259,7 +259,7 @@ static void activate(GtkApplication* app, gpointer) {
 
     GtkWidget* main_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(main_box, "vol-box");
-    gtk_widget_set_size_request(main_box, 200, 60);
+    gtk_widget_set_size_request(main_box, sysui::OSD_WIDTH, sysui::OSD_HEIGHT);
     gtk_widget_set_halign(main_box, GTK_ALIGN_CENTER);
 
     icon_label = gtk_label_new("󰕾");

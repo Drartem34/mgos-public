@@ -19,6 +19,7 @@
 BATTERY_STATIC_BORDER=1
 BATTERY_PAUSE_VIDEO=1
 BATTERY_BALANCED=1
+BATTERY_NO_SHADOW=1
 BORDER_AC="borderangle,1,50,linear,loop"
 BORDER_BAT="borderangle,1,50,linear"
 CONF="$HOME/.config/mgos/power.conf"
@@ -52,6 +53,13 @@ apply_battery() {
     touch "$RT/battery"
     [ "$BATTERY_STATIC_BORDER" = 1 ] && hyprctl -q keyword animation "$BORDER_BAT" >/dev/null 2>&1
     [ "$BATTERY_PAUSE_VIDEO" = 1 ] && mpv_pause true
+    if [ "$BATTERY_NO_SHADOW" = 1 ]; then
+        if [ ! -f "$RT/restore_shadow" ]; then
+            cur_sh=$(hyprctl -j getoption decoration:shadow:enabled 2>/dev/null | grep -o '"int": *[01]' | grep -o '[01]')
+            echo "${cur_sh:-1}" > "$RT/restore_shadow"
+        fi
+        hyprctl -q keyword decoration:shadow:enabled false >/dev/null 2>&1
+    fi
     if [ "$BATTERY_BALANCED" = 1 ] && ! kiosk_running; then
         if [ "$(powerprofilesctl get 2>/dev/null)" = performance ]; then
             powerprofilesctl set balanced 2>/dev/null && echo performance > "$RT/restore_profile"
@@ -63,6 +71,10 @@ apply_ac() {
     rm -f "$RT/battery"
     hyprctl -q keyword animation "$BORDER_AC" >/dev/null 2>&1
     mpv_pause false
+    if [ -f "$RT/restore_shadow" ]; then
+        [ "$(cat "$RT/restore_shadow" 2>/dev/null)" = 1 ] && hyprctl -q keyword decoration:shadow:enabled true >/dev/null 2>&1
+        rm -f "$RT/restore_shadow"
+    fi
     if [ -f "$RT/restore_profile" ] && ! kiosk_running; then
         # повертаємо лише якщо ти сам за цей час нічого не перемикав
         [ "$(powerprofilesctl get 2>/dev/null)" = balanced ] && powerprofilesctl set "$(cat "$RT/restore_profile")" 2>/dev/null
@@ -130,7 +142,7 @@ case "${1:-watch}" in
         # Сесія закінчилась. Профіль PPD тут свідомо НЕ чіпаємо: `powerprofilesctl set` знімає
         # утримання power-saver, яке ставить kiosk-сесія, якщо вона саме стартує.
         kill "$UPID" 2>/dev/null
-        rm -f "$RT/battery" "$RT/restore_profile" "$RT/state"
+        rm -f "$RT/battery" "$RT/restore_profile" "$RT/restore_shadow" "$RT/state"
         ;;
     *) echo "використання: mgos-power [watch|apply|status]"; exit 1 ;;
 esac

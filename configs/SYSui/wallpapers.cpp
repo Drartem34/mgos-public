@@ -29,7 +29,20 @@ GtkWidget* wp_window = nullptr;
 GtkWidget* flow_box = nullptr;
 GtkWidget* spinner = nullptr;
 GtkWidget* wp_scroll = nullptr;
+#include <unordered_map>
 static void schedule_thumb_update();
+// Відео-шпалери (mpvpaper) на паузу, поки відкрита стрічка/вікно (інакше лаг 30fps). Неблокуюче (g_spawn_async).
+// Стан: якщо відео вже було на паузі (mgos-power/батарея) — не чіпаємо і не знімаємо; інакше ставимо й знімаємо своє.
+static void video_pause(bool on) {
+    const char* scr = on
+        ? "S=/tmp/mpv-socket; F=/tmp/mgos_wp_vpause; [ -S $S ] || exit 0; [ -e $F ] && exit 0; "
+          "r=$(printf '{\"command\":[\"get_property\",\"pause\"]}\\n' | timeout 2 socat - UNIX-CONNECT:$S 2>/dev/null); "
+          "case \"$r\" in *'\"data\":false'*) touch $F; printf '{\"command\":[\"set_property\",\"pause\",true]}\\n' | timeout 2 socat - UNIX-CONNECT:$S >/dev/null 2>&1;; esac"
+        : "S=/tmp/mpv-socket; F=/tmp/mgos_wp_vpause; [ -e $F ] || exit 0; rm -f $F; [ -S $S ] || exit 0; "
+          "printf '{\"command\":[\"set_property\",\"pause\",false]}\\n' | timeout 2 socat - UNIX-CONNECT:$S >/dev/null 2>&1";
+    const char* argv[] = {"/bin/bash", "-c", scr, nullptr};
+    g_spawn_async(nullptr, (gchar**)argv, nullptr, G_SPAWN_STDOUT_TO_DEV_NULL, nullptr, nullptr, nullptr, nullptr);
+}
 GtkCssProvider* g_css_provider = nullptr;
 std::atomic<bool> is_loading{false};
 std::atomic<uint64_t> generation_id{0}; // збільшується при кожному reload — старі callbacks ігноруються
@@ -106,7 +119,7 @@ void reload_wal_colors() {
         if (!(v = parse_css_var(line, "--background")).empty()) g_wal.bg = v;
         if (!(v = parse_css_var(line, "--foreground")).empty()) g_wal.fg = v;
     }
-    g_wal.accent = sysui::accent();  // єдиний акцент для всіх модулів
+    g_wal.accent = sysui::accent_ui();  // єдиний акцент для всіх модулів
 }
 
 // ================= ШПАЛЕРИ =================
@@ -271,6 +284,11 @@ gboolean add_card_to_ui(gpointer data) {
 // і звільняє текстури карток, що далеко. Пам'ять тримається ~постійною
 // незалежно від кількості шпалер.
 static bool g_thumb_update_pending = false;
+static std::unordered_map<std::string, GdkTexture*> g_tex_cache;  // thumb|WxH -> текстура
+static void tex_cache_clear() {
+    for (auto& kv : g_tex_cache) g_object_unref(kv.second);
+    g_tex_cache.clear();
+}
 
 static gboolean update_thumbs(gpointer) {
     g_thumb_update_pending = false;
@@ -294,21 +312,40 @@ static gboolean update_thumbs(gpointer) {
         bool loaded = gtk_picture_get_paintable(GTK_PICTURE(pic)) != nullptr;
 
         graphene_rect_t b;
-        bool near = gtk_widget_get_child_visible(c) &&
-                    gtk_widget_compute_bounds(c, flow_box, &b) &&
-                    b.origin.y + b.size.height >= lo && b.origin.y <= hi;
+        bool have_b = gtk_widget_get_child_visible(c) && gtk_widget_compute_bounds(c, flow_box, &b);
+        bool near = have_b && b.origin.y + b.size.height >= lo && b.origin.y <= hi;
 
         if (near && !loaded) {
-            if (loaded_now >= 10) { more = true; continue; }  // не фрізимо UI — порціями
             const char* thumb = (const char*)g_object_get_data(G_OBJECT(c), "wp-thumb");
             int w = std::max(1, gtk_widget_get_width(pic));
             int h = std::max(1, gtk_widget_get_height(pic));
             if (w < 50 || h < 50) { w = 216; h = 136; }
-            GdkTexture* t = sysui::load_texture_cover(thumb, (int)(w * scale), (int)(h * scale));
-            if (t) { gtk_picture_set_paintable(GTK_PICTURE(pic), GDK_PAINTABLE(t)); g_object_unref(t); }
+            int tw = (int)(w * scale), th = (int)(h * scale);
+            std::string key = std::string(thumb ? thumb : "") + "|" + std::to_string(tw) + "x" + std::to_string(th);
+            auto it = g_tex_cache.find(key);
+            if (it != g_tex_cache.end()) {  // з кешу — без декодування
+                gtk_picture_set_paintable(GTK_PICTURE(pic), GDK_PAINTABLE(it->second));
+                continue;
+            }
+            if (loaded_now >= 10) { more = true; continue; }  // не фрізимо UI — порціями
+            GdkTexture* t = sysui::load_texture_cover(thumb, tw, th);
+            g_debug("wallpapers: tex cache miss %s", key.c_str());
+            if (t) {
+                gtk_picture_set_paintable(GTK_PICTURE(pic), GDK_PAINTABLE(t));
+                if (g_tex_cache.size() < 300) g_tex_cache[key] = t; else g_object_unref(t);
+            }
             loaded_now++;
         } else if (!near && loaded) {
-            gtk_picture_set_paintable(GTK_PICTURE(pic), nullptr);
+            gtk_picture_set_paintable(GTK_PICTURE(pic), nullptr);  // текстура лишається в кеші
+        }
+        // Далі за нижньою межею й без завантажених карток — решту обходити не треба
+        if (!near && loaded == false && gtk_widget_get_child_visible(c) && have_b && b.origin.y > hi && !more) {
+            bool any_loaded = false;
+            for (GtkWidget* d = gtk_widget_get_next_sibling(c); d; d = gtk_widget_get_next_sibling(d)) {
+                GtkWidget* p2 = (GtkWidget*)g_object_get_data(G_OBJECT(d), "wp-pic");
+                if (p2 && gtk_picture_get_paintable(GTK_PICTURE(p2))) { any_loaded = true; break; }
+            }
+            if (!any_loaded) break;
         }
     }
     if (more) schedule_thumb_update();
@@ -323,10 +360,12 @@ static void schedule_thumb_update() {
 
 // При закритті панелі звільняємо всі картки й текстури (раніше вони жили до наступного відкриття).
 static void on_wp_hide(GtkWidget*, gpointer) {
+    video_pause(false);
     ++generation_id;  // зупиняє фоновий скан
     if (flow_box)
         while (GtkWidget* c = gtk_widget_get_first_child(flow_box))
             gtk_flow_box_remove(GTK_FLOW_BOX(flow_box), c);
+    tex_cache_clear();
     is_loading = false;
     if (spinner) gtk_widget_set_visible(spinner, FALSE);
 }
@@ -382,7 +421,8 @@ void scan_wallpapers_thread(uint64_t gen) {
 void reload_ui() {
     // Збільшуємо generation — всі старі callbacks стануть "застарілими"
     uint64_t gen = ++generation_id;
-    
+    tex_cache_clear();
+
     // Очищаємо flow_box в GTK потоці (ми вже в ньому — IPC callback через GIOChannel)
     if (flow_box) {
         while (GtkWidget* child = gtk_widget_get_first_child(flow_box)) {
@@ -449,6 +489,7 @@ gboolean on_socket_message(GIOChannel *source, GIOCondition condition, gpointer 
                 bool is_vis = gtk_widget_get_visible(wp_window);
                 if (!is_vis || command.find("show") != std::string::npos) {
                     reload_ui();
+                    video_pause(true);
                     gtk_widget_set_visible(wp_window, TRUE);
                     gtk_window_present(GTK_WINDOW(wp_window));
                     
@@ -781,6 +822,30 @@ static void activate(GtkApplication* app, gpointer) {
     sysui::release_on_hide(wp_window);
     gtk_widget_realize(wp_window);
     gtk_widget_set_visible(wp_window, FALSE);
+    // ДІАГНОСТИКА (WP_PERF=1): автоскрол туди-назад 8 с і запис інтервалів кадрів у /tmp/wp_perf.txt
+    if (g_getenv("WP_PERF") || g_file_test("/tmp/wp_perf_on", G_FILE_TEST_EXISTS)) {
+        gtk_widget_add_tick_callback(wp_window, +[](GtkWidget* w, GdkFrameClock* fc, gpointer) -> gboolean {
+            static gint64 t0 = 0, prev = 0; static std::vector<double> d; static bool done = false;
+            if (!gtk_widget_get_visible(w)) { t0 = 0; done = false; return G_SOURCE_CONTINUE; }
+            if (done) return G_SOURCE_CONTINUE;
+            GtkAdjustment* a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(wp_scroll));
+            double range = gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a);
+            if (range < 500) return G_SOURCE_CONTINUE;
+            gint64 now = gdk_frame_clock_get_frame_time(fc);
+            if (!t0) { t0 = now; prev = now; d.clear(); }
+            else { d.push_back((now - prev) / 1000.0); prev = now; }
+            double s = (now - t0) / 1e6;
+            gtk_adjustment_set_value(a, range * 0.5 * (1 - cos(s * 1.6)));
+            if (s > 8) {
+                done = true; std::vector<double> v = d; std::sort(v.begin(), v.end());
+                double sum = 0; int over20 = 0; for (double x : v) { sum += x; if (x > 20) over20++; }
+                FILE* f = fopen("/tmp/wp_perf.txt", "a");
+                if (f && !v.empty()) { fprintf(f, "frames=%zu avg=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f >20ms=%d\n", v.size(), sum / v.size(),
+                    v[v.size()/2], v[v.size()*95/100], v[v.size()*99/100], v.back(), over20); fclose(f); }
+            }
+            return G_SOURCE_CONTINUE;
+        }, nullptr, nullptr);
+    }
     ribbon::init(app);
 }
 

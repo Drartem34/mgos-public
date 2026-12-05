@@ -1,10 +1,11 @@
-code|visual-studio-code|"/home/doki/.local/bin/claude"
-mgos-recovery|kitty|mgos-recovery
+claude-chat|kitty|claude-chat
+org.gnome.nautilus|org.gnome.nautilus|nautilus
+hyprland-donate-screen|application-x-executable|hyprland-donate-screen
 com.megumin.installer|com.megumin.installer|"/home/doki/.local/share/mgos/recovery/install-gui.sh"
+org.gnome.diskutility|org.gnome.DiskUtility|gnome-disks
+steam|steam|steam
+steam_app_1682970|/home/doki/.local/share/icons/hicolor/256x256/apps/steam_icon_1682970.png|steam -applaunch 1682970
+mgos-zram-setup|kitty|mgos-zram-setup
+thunar|thunar|thunar
 mpv|mpv|mpv
-com.obsproject.studio|com.obsproject.Studio|obs
-hyprland-share-picker|application-x-executable|hyprland-share-picker
-com.sysui.dashboard_preview|application-x-executable|com.sysui.dashboard_preview
-testq|kitty|testq
-mgtest|kitty|mgtest
-ai.storyteller.photocraft|ai.storyteller.photocraft|"/home/doki/Downloads/photocraft-0.7.0-linux-x86_64.AppImage"
+mgos-recovery|kitty|mgos-recovery

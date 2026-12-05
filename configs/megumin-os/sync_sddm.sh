@@ -171,6 +171,8 @@ install -d /etc/sddm.conf.d
 if [ "$THEME" = pixel ] && [ -f "$PIXEL/Main.qml" ]; then CUR=mgos-pixel; else CUR=sddm-astronaut-theme; fi
 printf '[Theme]\nCurrent=%s\n' "$CUR" > /etc/sddm.conf.d/theme.conf
 echo "Тема входу: $CUR"
+# greeter мусить мати право читати /sys (рівень заряду у темі входу)
+printf '# mgOS: екран входу читає рівень заряду з /sys (XMLHttpRequest file://)\n[General]\nGreeterEnvironment=QML_XHR_ALLOW_FILE_READ=1\n' > /etc/sddm.conf.d/30-mgos-greeter-env.conf
 
 # ---------- перехід plymouth → SDDM ----------
 # НЕ тримати plymouth живим під час старту SDDM: drop-in з Conflicts=plymouth-quit +

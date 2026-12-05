@@ -98,17 +98,19 @@ void reload_wal_colors() {
         if (!(v = parse_css_var(line, "--color8")).empty()) g_wal.text_sub = v;
         if (!(v = parse_css_var(line, "--foreground")).empty()) g_wal.fg = v;
     }
-    g_wal.accent = sysui::accent();  // єдиний акцент для всіх модулів
+    g_wal.accent = sysui::accent_ui();  // єдиний акцент для всіх модулів
 }
 
 void apply_css() {
     if (!g_css_provider) return;
     // Перепарсюємо CSS лише якщо colors.css змінився (раніше — на кожен показ).
     static time_t last_mtime = -1;
+    static int last_light = -1;
     struct stat st;
     time_t m = stat((std::string(getenv("HOME")) + "/.cache/wal/colors.css").c_str(), &st) == 0 ? st.st_mtime : 0;
-    if (m == last_mtime) return;
-    last_mtime = m;
+    int lt = sysui::is_light_theme() ? 1 : 0;
+    if (m == last_mtime && lt == last_light) return;
+    last_mtime = m; last_light = lt;
     reload_wal_colors(); 
 
     std::string css = R"(
@@ -215,7 +217,7 @@ void apply_css() {
         scrollbar slider { background-color: rgba(255,255,255,0.3); border-radius: 100px; min-width: 6px; }
     )";
     
-    gtk_css_provider_load_from_string(g_css_provider, css.c_str());
+    gtk_css_provider_load_from_string(g_css_provider, sysui::lightify_css(css).c_str());
 }
 
 // ===================== ЛОГІКА ПРОГРАМ =====================
@@ -371,6 +373,54 @@ static void on_row_activated(GtkFlowBox* box, GtkFlowBoxChild* child, gpointer u
     }
 }
 
+// ---- Іконки плиток: готова текстура розміру плитки, кеш на час життя процесу ----
+// runner малюється Cairo-рендерером (CPU, див. sysui::mem_init). GtkImage з іконкою теми на кожному кадрі
+// наново растеризує SVG (MacTahoe — складні градієнти/тіні) або конвертує й масштабує PNG для КОЖНОЇ видимої
+// плитки: при скролі сітки 6×4 це давало 13 потоків пулу GTK на ~300% CPU і кадри по 30 мс (замір #123).
+// Тому іконку один раз рендеримо у GdkMemoryTexture точно pixel_size×pixel_size: Cairo лише копіює її.
+static std::map<std::string, GdkTexture*> g_icon_cache;
+static GtkWidget* icon_image(GIcon* gicon, const char* fallback, int px) {
+    GtkIconTheme* th = gtk_icon_theme_get_for_display(gdk_display_get_default());
+    int scale = runner_window ? std::max(1, gtk_widget_get_scale_factor(runner_window)) : 1;
+    std::string key;
+    if (gicon) { char* s = g_icon_to_string(gicon); if (s) key = s; g_free(s); }
+    if (key.empty()) key = std::string("name:") + fallback;
+    { char* tn = gtk_icon_theme_get_theme_name(th); key += std::string("|") + (tn ? tn : "") + "@" + std::to_string(px) + "x" + std::to_string(scale); g_free(tn); }
+    auto it = g_icon_cache.find(key);
+    if (it == g_icon_cache.end()) {
+        GtkIconPaintable* ip = gicon ? gtk_icon_theme_lookup_by_gicon(th, gicon, px, scale, GTK_TEXT_DIR_NONE, (GtkIconLookupFlags)0)
+                                     : gtk_icon_theme_lookup_icon(th, fallback, nullptr, px, scale, GTK_TEXT_DIR_NONE, (GtkIconLookupFlags)0);
+        GdkTexture* tex = nullptr;
+        if (ip) {
+            int S = px * scale;
+            GtkSnapshot* sn = gtk_snapshot_new();
+            if (gtk_icon_paintable_is_symbolic(ip)) {
+                GdkRGBA white = {1, 1, 1, 1};
+                gtk_symbolic_paintable_snapshot_symbolic(GTK_SYMBOLIC_PAINTABLE(ip), GDK_SNAPSHOT(sn), S, S, &white, 1);
+            } else gdk_paintable_snapshot(GDK_PAINTABLE(ip), GDK_SNAPSHOT(sn), S, S);
+            GskRenderNode* node = gtk_snapshot_free_to_node(sn);
+            if (node) {
+                cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S, S);
+                cairo_t* cr = cairo_create(surf);
+                gsk_render_node_draw(node, cr);
+                cairo_destroy(cr);
+                cairo_surface_flush(surf);
+                int st = cairo_image_surface_get_stride(surf);
+                GBytes* b = g_bytes_new(cairo_image_surface_get_data(surf), (gsize)st * S);
+                tex = gdk_memory_texture_new(S, S, GDK_MEMORY_DEFAULT, b, st);   // ARGB32 premultiplied = DEFAULT
+                g_bytes_unref(b);
+                cairo_surface_destroy(surf);
+                gsk_render_node_unref(node);
+            }
+            g_object_unref(ip);
+        }
+        it = g_icon_cache.emplace(key, tex).first;
+    }
+    GtkWidget* img = it->second ? gtk_image_new_from_paintable(GDK_PAINTABLE(it->second)) : gtk_image_new_from_icon_name(fallback);
+    gtk_image_set_pixel_size(GTK_IMAGE(img), px);
+    return img;
+}
+
 GtkWidget* add_app_to_list(GAppInfo* app, bool is_grid) {
     GtkWidget* row = gtk_flow_box_child_new();
     gtk_widget_add_css_class(row, "app-row");
@@ -395,16 +445,8 @@ GtkWidget* add_app_to_list(GAppInfo* app, bool is_grid) {
     }
 
     GIcon* gicon = g_app_info_get_icon(app);
-    GtkWidget* icon = nullptr;
     int pixel_size = is_grid ? 86 : 48;
-
-    if (gicon) {
-        icon = gtk_image_new_from_gicon(gicon);
-        gtk_image_set_pixel_size(GTK_IMAGE(icon), pixel_size);
-    } else {
-        icon = gtk_image_new_from_icon_name("application-x-executable");
-        gtk_image_set_pixel_size(GTK_IMAGE(icon), pixel_size);
-    }
+    GtkWidget* icon = icon_image(gicon, "application-x-executable", pixel_size);
 
     const char* name = g_app_info_get_display_name(app);
     GtkWidget* name_lbl = gtk_label_new(name ? name : "Unknown");
@@ -457,14 +499,9 @@ GtkWidget* add_window_to_list(const OpenWindow& w, bool is_grid) {
     
     GIcon* gicon = g_themed_icon_new(w.wclass.c_str());
     GtkIconTheme* theme = gtk_icon_theme_get_for_display(gdk_display_get_default());
-    if (gtk_icon_theme_has_icon(theme, w.wclass.c_str())) {
-        icon = gtk_image_new_from_gicon(gicon);
-    } else {
-        if (w.wclass == "kitty") icon = gtk_image_new_from_icon_name("utilities-terminal");
-        else icon = gtk_image_new_from_icon_name("application-x-executable");
-    }
+    bool has = gtk_icon_theme_has_icon(theme, w.wclass.c_str());
+    icon = icon_image(has ? gicon : nullptr, w.wclass == "kitty" ? "utilities-terminal" : "application-x-executable", pixel_size);
     g_object_unref(gicon);
-    gtk_image_set_pixel_size(GTK_IMAGE(icon), pixel_size);
 
     GtkWidget* name_lbl = gtk_label_new(w.title.c_str());
     if (is_grid) {
@@ -498,8 +535,7 @@ void add_raw_cmd_to_list(const std::string& cmd) {
     gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
     gtk_widget_set_halign(box, GTK_ALIGN_START);
 
-    GtkWidget* icon = gtk_image_new_from_icon_name("utilities-terminal");
-    gtk_image_set_pixel_size(GTK_IMAGE(icon), 48);
+    GtkWidget* icon = icon_image(nullptr, "utilities-terminal", 48);
 
     std::string run_text = "Run: " + cmd;
     GtkWidget* name_lbl = gtk_label_new(run_text.c_str());
@@ -546,8 +582,7 @@ void add_file_to_list(const std::string& filepath) {
     gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
     gtk_widget_set_halign(box, GTK_ALIGN_START);
 
-    GtkWidget* icon = gtk_image_new_from_icon_name("text-x-generic");
-    gtk_image_set_pixel_size(GTK_IMAGE(icon), 48);
+    GtkWidget* icon = icon_image(nullptr, "text-x-generic", 48);
 
     size_t slash = filepath.find_last_of('/');
     std::string filename = (slash != std::string::npos) ? filepath.substr(slash + 1) : filepath;

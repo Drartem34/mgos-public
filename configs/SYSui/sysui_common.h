@@ -27,6 +27,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <functional>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/time.h>
@@ -38,6 +39,8 @@
 #include <nlohmann/json.hpp>
 
 namespace sysui {
+constexpr int OSD_WIDTH = 250;   // однакова ширина плашок гучності/яскравості/музики
+constexpr int OSD_HEIGHT = 60;
 
 inline void install_shared_style();  // нижче
 
@@ -190,7 +193,7 @@ inline GdkTexture* load_texture_cover(const char* path, int w, int h) {
 
 // ---------- Тема без fork ----------
 // Замість popen("gsettings get org.gnome.desktop.interface color-scheme").
-inline std::string color_scheme() {
+inline GSettings* color_scheme_settings() {
     static GSettings* st = nullptr;
     static bool checked = false;
     if (!checked) {
@@ -202,6 +205,10 @@ inline std::string color_scheme() {
             g_settings_schema_unref(sch);
         }
     }
+    return st;
+}
+inline std::string color_scheme() {
+    GSettings* st = color_scheme_settings();
     if (!st) return "prefer-dark";
     gchar* v = g_settings_get_string(st, "color-scheme");
     std::string r = v ? v : "";
@@ -266,6 +273,8 @@ struct Settings {
     std::string tp_swipe_up = "fullscreen"; // 3 пальці вгору: fullscreen | maximize (вікно на весь екран, dock_genie.h) | runner | off
     bool dock_stash_cards = true;         // простір: сховані вікна рядом карток (як «Недавні» в Android) + кнопка «На робочий стіл»
     bool dock_stash_zram = true;          // сховані в сховище програми стискаються в zram (mgos-pageout)
+    bool dock_fx3d = true;                // 3D-ефект іконок доку (легка тінь + блік контуру, як у macOS)
+    bool dock_sysmon = true;              // показувати CPU/RAM у доку
     bool dock_recent = true;              // показувати недавно закриті програми (секція після роздільника)
     int  dock_recent_count = 15;          // скільки закритих програм показувати
     // Control Center
@@ -314,7 +323,7 @@ inline const Settings& settings() {
             gi("cc_opacity", n.cc_opacity, 20, 100);
             gb("dock_files", n.dock_files); gs("dock_files_source", n.dock_files_source);
             gi("dock_files_count", n.dock_files_count, 1, 8); gi("dock_files_days", n.dock_files_days, 1, 30); gb("dock_reserve", n.dock_reserve); gb("dock_minimize_drag", n.dock_minimize_drag); gs("dock_stash_layout", n.dock_stash_layout); gb("dock_stash_zram", n.dock_stash_zram); gs("tp_swipe_down", n.tp_swipe_down); gi("tp_min_dist", n.tp_min_dist, 120, 800); gs("tp_swipe_up", n.tp_swipe_up); gb("dock_stash_cards", n.dock_stash_cards); gb("genie_squash", n.genie_squash); gb("genie_grow", n.genie_grow); gb("genie_anim", n.genie_anim); gi("genie_speed", n.genie_speed, 50, 200);
-            gb("dock_recent", n.dock_recent); gi("dock_recent_count", n.dock_recent_count, 1, 15);
+            gb("dock_recent", n.dock_recent); gb("dock_fx3d", n.dock_fx3d); gb("dock_sysmon", n.dock_sysmon); gi("dock_recent_count", n.dock_recent_count, 1, 15);
             gb("watchdog", n.watchdog); gb("sys_popups", n.sys_popups); gs("osd_position", n.osd_position); gs("notify_position", n.notify_position);
             gb("topbar_power", n.topbar_power); gs("panel_font", n.panel_font); gs("pixel_style", n.pixel_style);
             gb("eco_fs_blur", n.eco_fs_blur); gb("hyprland_blur", n.hyprland_blur); gb("eco_effects", n.eco_effects); gb("video_optimization", n.video_optimization);
@@ -427,6 +436,24 @@ inline std::string accent() {
     return smart_wal_accent();
 }
 
+// ---------- Акцент для світлої теми (WCAG ≥ 4.5 на фоні #fafafa) ----------
+inline double rel_luminance(const std::string& hex) {
+    auto ch = [&](int o) {
+        double c = std::stoi(hex.substr(o, 2), nullptr, 16) / 255.0;
+        return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5);
+}
+inline double contrast_on_light(const std::string& hex) { return 1.0 / (rel_luminance(hex) + 0.05) * (0.955 + 0.05); }
+// Темніший/насиченіший відтінок того ж тону для світлого фону. Якщо контраст уже достатній — без змін.
+inline std::string accent_for_light(const std::string& hex) {
+    if (!valid_hex(hex) || contrast_on_light(hex) >= 4.5) return valid_hex(hex) ? hex : "#7a1fb0";
+    double h, s, l; detail::hex_hsl(hex, h, s, l);
+    s = std::max(s, 0.55);
+    std::string out = hex;
+    for (int i = 0; i < 60 && contrast_on_light(out) < 4.5; i++) { l -= 0.01; out = detail::hsl_hex(h, s, std::max(l, 0.05)); }
+    return out;
+}
 inline std::string rgba(const std::string& hex, double a) {
     int r = 153, g = 41, b = 207;
     if (valid_hex(hex)) { r = std::stoi(hex.substr(1,2), nullptr, 16); g = std::stoi(hex.substr(3,2), nullptr, 16); b = std::stoi(hex.substr(5,2), nullptr, 16); }
@@ -442,7 +469,100 @@ inline long long theme_stamp() {
     return (long long)((unsigned long long)file_mtime_ns(wal_css_path()) * 1000003ULL + (unsigned long long)file_mtime_ns(settings_path()));
 }
 
+// Подієва підписка на зміну теми/налаштувань/шпалер (GFileMonitor + GSettings, дебаунс 200 мс) замість опитування.
+inline void on_theme_change(std::function<void()> cb) {
+    struct State {
+        std::vector<std::function<void()>> cbs;
+        guint debounce_id = 0;
+        bool init = false;
+        std::vector<GFileMonitor*> mons;
+    };
+    static State st;
+    st.cbs.push_back(std::move(cb));
+    if (st.init) return;
+    st.init = true;
+    auto trigger = +[]() {
+        if (st.debounce_id) g_source_remove(st.debounce_id);
+        st.debounce_id = g_timeout_add(200, [](gpointer) -> gboolean {
+            st.debounce_id = 0;
+            for (auto& f : st.cbs) if (f) f();
+            return G_SOURCE_REMOVE;
+        }, nullptr);
+    };
+    auto watch_file = [&](const std::string& path) {
+        GFile* gf = g_file_new_for_path(path.c_str());
+        GFileMonitor* m = g_file_monitor_file(gf, G_FILE_MONITOR_NONE, nullptr, nullptr);
+        g_object_unref(gf);
+        if (m) {
+            g_signal_connect(m, "changed", G_CALLBACK(+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent ev, gpointer fn) {
+                if (ev == G_FILE_MONITOR_EVENT_CHANGED || ev == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT ||
+                    ev == G_FILE_MONITOR_EVENT_CREATED || ev == G_FILE_MONITOR_EVENT_DELETED ||
+                    ev == G_FILE_MONITOR_EVENT_MOVED_IN) {
+                    reinterpret_cast<void(*)()>(fn)();
+                }
+            }), (gpointer)trigger);
+            st.mons.push_back(m);
+        }
+    };
+    watch_file(wal_css_path());
+    watch_file(settings_path());
+    watch_file(home() + "/.cache/ignis/last_wallpaper.txt");
+    if (GSettings* gs = color_scheme_settings()) {
+        g_signal_connect(gs, "changed::color-scheme", G_CALLBACK(+[](GSettings*, gchar*, gpointer fn) {
+            reinterpret_cast<void(*)()>(fn)();
+        }), (gpointer)trigger);
+    }
+}
+
 inline bool is_light_theme() { return color_scheme() != "prefer-dark"; }
+// Світла версія «темного» CSS модуля: білі/прозорі-білі штрихи → темні, темні плашки → світлі,
+// `color: #fff` → майже чорний. Чисто чорні (тіні) не чіпаємо. У темній темі повертає css без змін.
+inline std::string lightify_css(const std::string& css) {
+    if (!is_light_theme()) return css;
+    std::string o; o.reserve(css.size() + 64);
+    size_t i = 0;
+    while (i < css.size()) {
+        if (css.compare(i, 5, "rgba(") == 0) {
+            size_t e = css.find(')', i);
+            int r, g, b; double a;
+            std::string in = e == std::string::npos ? "" : css.substr(i + 5, e - i - 5);
+            for (auto& c : in) if (c == ',') c = ' ';
+            if (e != std::string::npos && sscanf(in.c_str(), "%d %d %d %lf", &r, &g, &b, &a) == 4) {
+                char buf[64];
+                auto emit = [&](int rr, int gg, int bb, double aa) {
+                    int m = (int)(std::clamp(aa, 0.0, 1.0) * 1000.0 + 0.5);
+                    snprintf(buf, sizeof buf, "rgba(%d,%d,%d,%d.%03d)", rr, gg, bb, m / 1000, m % 1000);
+                    o += buf; i = e + 1;
+                };
+                if (r >= 235 && g >= 235 && b >= 235) { emit(0, 0, 0, a * 0.85); continue; }
+                int mx = std::max({r, g, b});
+                if (mx <= 60 && mx > 0) { emit(250, 250, 253, a < 0.2 ? a + 0.3 : std::clamp(a + 0.3, 0.82, 1.0)); continue; }
+            }
+        } else if (css[i] == '#' && (css.compare(i, 7, "#ffffff") == 0 || css.compare(i, 7, "#FFFFFF") == 0)) {
+            size_t p = css.find_last_of(";{", i);
+            std::string prop = css.substr(p == std::string::npos ? 0 : p + 1, i - (p == std::string::npos ? 0 : p + 1));
+            while (!prop.empty() && isspace((unsigned char)prop.back())) prop.pop_back();
+            if (!prop.empty() && prop.back() == ':') {
+                prop.pop_back();
+                size_t s = prop.find_first_not_of(" \t\n\r");
+                if (s != std::string::npos && prop.substr(s) == "color") { o += "#16161c"; i += 7; continue; }
+            }
+        }
+        o += css[i++];
+    }
+    return o;
+}
+// Викликає cb() (перезавантажити CSS), коли змінилась світла/темна тема. Один виклик на процес.
+inline void watch_light_theme(void (*cb)()) {
+    static void (*f)() = nullptr; static bool last = false;
+    f = cb; last = is_light_theme();
+    g_timeout_add_seconds(2, [](gpointer) -> gboolean {
+        bool l = is_light_theme();
+        if (l != last) { last = l; if (f) f(); }
+        return G_SOURCE_CONTINUE;
+    }, nullptr);
+}
+inline std::string accent_ui() { std::string a = accent(); return is_light_theme() ? accent_for_light(a) : a; }
 
 // ---------- «Запечений» блюр (mgos-bakeblur) ----------
 // ~/.cache/mgos/baked_blur_<монітор>.png — розмиті шпалери на весь монітор (логічний розмір).
@@ -861,6 +981,29 @@ inline void animate_fraction(GtkWidget* bar, double target, int ms = 220) {
     }, a, nullptr);
 }
 
+// Нижнє поле OSD: 10% висоти монітора + висота видимого доку (hyprctl layers, namespace dock). Рахується щоразу при показі.
+inline int osd_bottom_margin() {
+    int base = 120;
+    try {
+        auto M = nlohmann::json::parse(hypr_request("j/monitors"));
+        auto L = nlohmann::json::parse(hypr_request("j/layers"));
+        std::string mon; double mh = 0, my = 0;
+        for (auto& m : M) if (m.value("focused", false) || mon.empty()) {
+            mon = m.value("name", ""); double sc = m.value("scale", 1.0); if (sc <= 0) sc = 1;
+            mh = m.value("height", 1080) / sc; my = m.value("y", 0);
+        }
+        if (mh <= 0) return base;
+        double dock_h = 0;
+        if (L.contains(mon) && L[mon].contains("levels"))
+            for (auto lv = L[mon]["levels"].begin(); lv != L[mon]["levels"].end(); ++lv)
+                for (auto& l : lv.value())
+                    if (l.value("namespace", "") == "dock")
+                        dock_h = std::max(0.0, mh - (l.value("y", 0.0) - my));
+        // док видно — плашка на 10px над його верхом; док схований — 10% висоти екрана від низу (≈108px)
+        base = dock_h > 0 ? (int)std::lround(dock_h + 10) : (int)std::lround(0.10 * mh);
+    } catch (...) {}
+    return base;
+}
 // Розташування OSD-плашки (layer-shell). pos: bottom | top | center | top-right | bottom-right.
 // Поля рахуються від краю робочої області (топбар/док з exclusive zone уже враховані композитором).
 inline void place_osd(GtkWidget* win, const std::string& pos) {
@@ -873,7 +1016,10 @@ inline void place_osd(GtkWidget* win, const std::string& pos) {
     gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_RIGHT, right);
     gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_LEFT, FALSE);
     gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_TOP, top ? 14 : 0);
-    gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_BOTTOM, bottom ? (right ? 24 : 120) : 0);
+    // нижній край плашки = верх доку + 10% висоти монітора (док схований — 10% від низу екрана)
+    // знизу поле рахується від краю екрана (-1); зверху — 0, щоб плашка не наїжджала на topbar
+    gtk_layer_set_exclusive_zone(w, top ? 0 : -1);
+    gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_BOTTOM, bottom ? osd_bottom_margin() : 0);
     gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_RIGHT, right ? 16 : 0);
 }
 // Перед кожною появою — свіжа позиція з налаштувань (kind: "osd" або "notify")
@@ -887,3 +1033,4 @@ inline void follow_osd_position(GtkWidget* win, bool notify) {
 }  // namespace sysui
 
 #include "haptic.h"   // haptic::attach(window) — відгук трекпада на дії в UI (за "ui":true у haptic.json)
+#include "shot_hook.h" // автознімок для tests/ui_shots.sh (активний лише з env MGOS_SHOT)

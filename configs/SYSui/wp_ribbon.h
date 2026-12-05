@@ -358,8 +358,21 @@ static void finish_close();
 static void spring(double& x, double& v, double to, double k, double c, double dt) {
     for (int i = 0; i < 4; i++) { double h = dt / 4, a = k * (to - x) - c * v; v += a * h; x += v * h; }
 }
+// ДІАГНОСТИКА: файл /tmp/wp_perf_on → автопрокрутка 8 с, статистика кадрів/draw у /tmp/wp_perf.txt
+static bool perf_on = false; static gint64 perf_t0 = 0, perf_prev = 0; static std::vector<double> perf_dt, perf_draw;
+static void perf_dump(const char* tag, std::vector<double> v) {
+    if (v.empty()) return; std::sort(v.begin(), v.end()); double s = 0; int o = 0; for (double x : v) { s += x; if (x > 20) o++; }
+    if (FILE* f = fopen("/tmp/wp_perf.txt", "a")) { fprintf(f, "%s n=%zu avg=%.2f p50=%.2f p95=%.2f max=%.2f >20ms=%d\n", tag, v.size(), s / v.size(), v[v.size() / 2], v[v.size() * 95 / 100], v.back(), o); fclose(f); }
+}
 static gboolean on_tick(GtkWidget*, GdkFrameClock* fc, gpointer) {
     gint64 t = gdk_frame_clock_get_frame_time(fc);
+    if (perf_on && p > 0.98 && !view.empty()) {
+        if (!perf_t0) { perf_t0 = perf_prev = t; perf_dt.clear(); perf_draw.clear(); }
+        else { perf_dt.push_back((t - perf_prev) / 1000.0); perf_prev = t; }
+        double s = (t - perf_t0) / 1e6; int n = std::min<int>(view.size() - 1, 30);
+        target = n * 0.5 * (1 - std::cos(s * 0.8));
+        if (s > 8) { perf_on = false; perf_dump("frame", perf_dt); perf_dump("draw ", perf_draw); }
+    }
     double dt = last_t ? std::min(0.05, (t - last_t) / 1e6) : 1 / 60.0;
     last_t = t;
     bool anim = sysui::settings().animations;
@@ -509,31 +522,51 @@ static void card_path(cairo_t* cr, double xc, double cy, double w, double h) {
 }
 
 static void draw(GtkDrawingArea*, cairo_t* cr, int W, int H, gpointer) {
+    struct PT { gint64 a = g_get_monotonic_time(); ~PT() { if (perf_on && perf_t0) perf_draw.push_back((g_get_monotonic_time() - a) / 1000.0); } } pt_;
     hits.clear(); geos.clear(); tip_i = -1;
     if (!opened) return;
     {   // палітра wal/акцент змінились, поки панель відкрита — перечитати (не частіше ніж раз на секунду)
         static gint64 last_chk = 0; gint64 now = g_get_monotonic_time();
         if (now - last_chk > 1000000) { last_chk = now; if (load_palette()) reclassify(); }
     }
+    {   // Повна висота вікна: область малювання обрізана знизу (margin-bottom) — растеризуємо лише зону панелі
+        int FH = win ? gtk_widget_get_height(win) : 0; if (FH > H) H = FH;
+        R T0 = target_rect(W, H); int m = std::max(0, H - (int)(T0.y + T0.h + 40));
+        if (gtk_widget_get_margin_bottom(area) != m) gtk_widget_set_margin_bottom(area, m);
+    }
     R P = panel_rect(W, H), T = target_rect(W, H);
     double pc = clamp01(p);
-    // м'яка тінь
-    for (int i = 1; i <= 4; i++) { cairo_set_source_rgba(cr, 0, 0, 0, 0.045 * pc); rrect(cr, P.x - i * 3, P.y - i * 2 + 6, P.w + i * 6, P.h + i * 5, P.r + i * 3); cairo_fill(cr); }
-    // скло: запечений блюр + тонування
-    cairo_save(cr); cairo_translate(cr, P.x, P.y);
-    bool baked = sysui::bb::paint(cr, P.x, P.y, P.w, P.h, P.r);
-    cairo_restore(cr);
-    rrect(cr, P.x, P.y, P.w, P.h, P.r);
-    if (light) cairo_set_source_rgba(cr, 0.97, 0.97, 0.98, baked ? 0.55 : 0.93);
-    else cairo_set_source_rgba(cr, 0.08, 0.08, 0.10, baked ? 0.48 : 0.90);
-    cairo_fill_preserve(cr);
-    cairo_pattern_t* gl = cairo_pattern_create_linear(0, P.y, 0, P.y + P.h);
-    cairo_pattern_add_color_stop_rgba(gl, 0, acc_r, acc_g, acc_b, 0.13 * pc);
-    cairo_pattern_add_color_stop_rgba(gl, 0.6, acc_r, acc_g, acc_b, 0);
-    cairo_set_source(cr, gl); cairo_fill_preserve(cr); cairo_pattern_destroy(gl);
-    if (light) cairo_set_source_rgba(cr, 0, 0, 0, 0.10); else cairo_set_source_rgba(cr, 1, 1, 1, 0.13);
-    cairo_set_line_width(cr, 1); cairo_stroke(cr);
-
+    // ШВИДКОДІЯ: тінь+скло+тон+градієнт+рамка — 7 проходів на всю панель щокадру (кадр 33-50 мс при скролі).
+    // Коли панель розгорнута й нерухома — малюємо їх раз у кеш і далі лише копіюємо одним paint.
+    static cairo_surface_t* bg_cache = nullptr; static std::string bg_key;
+    bool still = std::fabs(p - 1) < 1e-9 && p_target == 1;
+    char kb[256]; snprintf(kb, sizeof kb, "%d %d %.1f %.1f %.1f %.1f %d %.3f %.3f %.3f %p", W, H, P.x, P.y, P.w, P.h, (int)light, acc_r, acc_g, acc_b, (void*)sysui::bb::surface());
+    auto paint_bg = [&](cairo_t* cr) {
+        // м'яка тінь
+        for (int i = 1; i <= 4; i++) { cairo_set_source_rgba(cr, 0, 0, 0, 0.045 * pc); rrect(cr, P.x - i * 3, P.y - i * 2 + 6, P.w + i * 6, P.h + i * 5, P.r + i * 3); cairo_fill(cr); }
+        // скло: запечений блюр + тонування
+        cairo_save(cr); cairo_translate(cr, P.x, P.y);
+        bool baked = sysui::bb::paint(cr, P.x, P.y, P.w, P.h, P.r);
+        cairo_restore(cr);
+        rrect(cr, P.x, P.y, P.w, P.h, P.r);
+        if (light) cairo_set_source_rgba(cr, 0.97, 0.97, 0.98, baked ? 0.55 : 0.93);
+        else cairo_set_source_rgba(cr, 0.08, 0.08, 0.10, baked ? 0.48 : 0.90);
+        cairo_fill_preserve(cr);
+        cairo_pattern_t* gl = cairo_pattern_create_linear(0, P.y, 0, P.y + P.h);
+        cairo_pattern_add_color_stop_rgba(gl, 0, acc_r, acc_g, acc_b, 0.13 * pc);
+        cairo_pattern_add_color_stop_rgba(gl, 0.6, acc_r, acc_g, acc_b, 0);
+        cairo_set_source(cr, gl); cairo_fill_preserve(cr); cairo_pattern_destroy(gl);
+        if (light) cairo_set_source_rgba(cr, 0, 0, 0, 0.10); else cairo_set_source_rgba(cr, 1, 1, 1, 0.13);
+        cairo_set_line_width(cr, 1); cairo_stroke(cr);
+    };
+    if (still) {
+        if (!bg_cache || bg_key != kb) {
+            if (bg_cache) cairo_surface_destroy(bg_cache);
+            bg_cache = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, (int)(P.y + P.h + 40));
+            cairo_t* c2 = cairo_create(bg_cache); paint_bg(c2); cairo_destroy(c2); bg_key = kb;
+        }
+        cairo_set_source_surface(cr, bg_cache, 0, 0); cairo_paint(cr);
+    } else paint_bg(cr);
     cairo_save(cr);
     rrect(cr, P.x, P.y, P.w, P.h, P.r); cairo_clip(cr);
     // годинник бульбашки тане в перші миті
@@ -584,14 +617,16 @@ static void draw(GtkDrawingArea*, cairo_t* cr, int W, int H, gpointer) {
                 card_path(cr, xc, cy, w, h);
                 cairo_clip(cr);
                 double bwid = w + SKEW * h, bx0 = xc - bwid / 2, by0 = cy - h / 2;
-                if (it.surf) {
+                static int pmode = 0; if (perf_on && !perf_t0) pmode = g_file_test("/tmp/wp_perf_nocards", G_FILE_TEST_EXISTS) ? 2 : g_file_test("/tmp/wp_perf_fast", G_FILE_TEST_EXISTS) ? 1 : 0;
+                if (it.surf && pmode == 2) { cairo_set_source_rgba(cr, 0.3, 0.3, 0.3, 1); cairo_paint(cr); }
+                else if (it.surf) {
                     double sw = cairo_image_surface_get_width(it.surf), sh = cairo_image_surface_get_height(it.surf);
                     double sc = std::max(bwid / sw, h / sh);
                     cairo_save(cr);
                     cairo_translate(cr, xc - sw * sc / 2, cy - sh * sc / 2);
                     cairo_scale(cr, sc, sc);
                     cairo_set_source_surface(cr, it.surf, 0, 0);
-                    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+                    cairo_pattern_set_filter(cairo_get_source(cr), pmode == 1 ? CAIRO_FILTER_FAST : CAIRO_FILTER_BILINEAR);
                     cairo_paint_with_alpha(cr, ca);
                     cairo_restore(cr);
                 } else {
@@ -652,6 +687,7 @@ static void close_ribbon() { if (!opened || p_target == 0) return; p_target = 0;
 static void finish_close() {
     gtk_widget_set_visible(win, FALSE);
     opened = false;
+    video_pause(false);
     if (loader) { { std::lock_guard<std::mutex> lk(loader->m); loader->stop = true; loader->q.clear(); } loader->cv.notify_all(); loader.reset(); }
     save_colors();
     for (auto& it : items) if (it.surf) cairo_surface_destroy(it.surf);
@@ -696,7 +732,8 @@ static void open_ribbon(double x, double y, double w, double h, const std::strin
       for (size_t i = 0; i < items.size(); i++) if (items[i].dom < 0) loader->q.push_back({(int)i, false}); }
     std::thread(loader_run, loader).detach();
     loader->cv.notify_one();
-    opened = true; p = 0; pv = 0; p_target = 1; posv = 0;
+    opened = true; perf_on = g_file_test("/tmp/wp_perf_on", G_FILE_TEST_EXISTS); perf_t0 = 0; p = 0; pv = 0; p_target = 1; posv = 0;
+    video_pause(true);
     gtk_widget_set_visible(win, TRUE);
     gtk_window_present(GTK_WINDOW(win));
     gtk_widget_queue_draw(area);
@@ -830,6 +867,8 @@ static gboolean on_key(GtkEventControllerKey*, guint kv, guint, GdkModifierType 
 }
 
 static void init(GtkApplication* app) {
+    // Без слайду Hyprland при закритті (морф малюємо самі) — інакше після згортання шар «підлітає» вгору
+    sysui::hypr_request("keyword layerrule no_anim on, match:namespace wp_ribbon");
     win = gtk_application_window_new(app);
     gtk_layer_init_for_window(GTK_WINDOW(win));
     gtk_layer_set_namespace(GTK_WINDOW(win), "wp_ribbon");
@@ -849,19 +888,19 @@ static void init(GtkApplication* app) {
     GtkEventController* mo = gtk_event_controller_motion_new();
     g_signal_connect(mo, "motion", G_CALLBACK(on_motion), nullptr);
     g_signal_connect(mo, "leave", G_CALLBACK(on_leave), nullptr);
-    gtk_widget_add_controller(area, mo);
+    gtk_widget_add_controller(win, mo);
     GtkGesture* cl = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(cl), 0);
     g_signal_connect(cl, "released", G_CALLBACK(on_release), nullptr);
-    gtk_widget_add_controller(area, GTK_EVENT_CONTROLLER(cl));
+    gtk_widget_add_controller(win, GTK_EVENT_CONTROLLER(cl));
     GtkGesture* dr = gtk_gesture_drag_new();
     g_signal_connect(dr, "drag-begin", G_CALLBACK(on_drag_begin), nullptr);
     g_signal_connect(dr, "drag-update", G_CALLBACK(on_drag_update), nullptr);
     g_signal_connect(dr, "drag-end", G_CALLBACK(on_drag_end), nullptr);
-    gtk_widget_add_controller(area, GTK_EVENT_CONTROLLER(dr));
+    gtk_widget_add_controller(win, GTK_EVENT_CONTROLLER(dr));
     GtkEventController* sc = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
     g_signal_connect(sc, "scroll", G_CALLBACK(on_scroll), nullptr);
-    gtk_widget_add_controller(area, sc);
+    gtk_widget_add_controller(win, sc);
     GtkEventController* kc = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
     g_signal_connect(kc, "key-pressed", G_CALLBACK(on_key), nullptr);
@@ -878,7 +917,7 @@ static int shot(const std::string& prefix, const std::string& theme) {
     area = gtk_drawing_area_new(); g_object_ref_sink(area);
     const int W = 1920, H = 1080;
     bw = 116; bh = 34; bx = (W - bw) / 2; by = 6;
-    light = theme == "light"; accent_hex = sysui::accent(); hex_rgb(accent_hex, acc_r, acc_g, acc_b);
+    light = theme == "light"; accent_hex = sysui::accent_ui(); hex_rgb(accent_hex, acc_r, acc_g, acc_b);
     GdkDisplay* dpy = gdk_display_get_default();
     if (dpy) { GListModel* ms = gdk_display_get_monitors(dpy); if (g_list_model_get_n_items(ms)) { GdkMonitor* m = GDK_MONITOR(g_list_model_get_item(ms, 0)); sysui::bb::set_monitor(m); g_object_unref(m); } }
     load_palette(true);

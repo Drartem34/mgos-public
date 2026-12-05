@@ -410,6 +410,70 @@ Rectangle {
             PowerButton { visible: sddm.canPowerOff; glyph: ""; label: "Вимкнути"; onClicked: sddm.powerOff() }
         }
 
+        // ── ліворуч угорі: заряд акумулятора (лише якщо в пристрої є акб) ──
+        Row {
+            id: battery
+            property int level: -1          // -1 = акумулятора немає
+            property bool charging: false
+            property int idx: 0
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: 22 * root.k
+            spacing: 7 * root.k
+            visible: level >= 0
+            opacity: 0.9
+            function rd(path, cb) {         // читання з /sys (потрібен QML_XHR_ALLOW_FILE_READ=1 у GreeterEnvironment)
+                var x = new XMLHttpRequest();
+                x.onreadystatechange = function() {
+                    if (x.readyState !== XMLHttpRequest.DONE) return;
+                    cb(x.status === 200 || x.status === 0 ? x.responseText.trim() : "");
+                };
+                try { x.open("GET", "file://" + path); x.send(); } catch (e) { cb(""); }
+            }
+            function poll() {
+                var dir = "/sys/class/power_supply/BAT" + idx;
+                rd(dir + "/capacity", function(c) {
+                    var v = parseInt(c);
+                    if (isNaN(v)) {
+                        if (idx < 2) { idx++; poll(); } else { level = -1; idx = 0; }
+                        return;
+                    }
+                    level = Math.max(0, Math.min(100, v));
+                    rd(dir + "/status", function(st) { charging = (st === "Charging" || st === "Full"); });
+                });
+            }
+            Timer { interval: 30000; running: true; repeat: true; triggeredOnStart: true; onTriggered: { battery.idx = 0; battery.poll(); } }
+            Item {   // значок батареї
+                width: 26 * root.k; height: 13 * root.k
+                anchors.verticalCenter: parent.verticalCenter
+                Rectangle {
+                    id: shell
+                    width: parent.width - 3 * root.k; height: parent.height
+                    radius: 3 * root.k; color: "transparent"
+                    border.width: Math.max(1, Math.round(1.4 * root.k)); border.color: root.fg
+                    Rectangle {
+                        x: 2 * root.k; y: 2 * root.k
+                        width: Math.max(0, (parent.width - 4 * root.k) * battery.level / 100)
+                        height: parent.height - 4 * root.k
+                        radius: 1.5 * root.k
+                        color: battery.level <= 15 && !battery.charging ? "#ff5a52" : (battery.charging ? "#5be37d" : root.fg)
+                    }
+                }
+                Rectangle {   // «носик»
+                    anchors.left: shell.right; anchors.verticalCenter: parent.verticalCenter
+                    width: 2 * root.k; height: 5 * root.k; radius: 1 * root.k; color: root.fg
+                }
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: battery.level + "%" + (battery.charging ? " ⚡" : "")
+                font.family: root.sf
+                font.weight: Font.DemiBold
+                font.pixelSize: Math.round(13 * root.k)
+                color: root.fg
+            }
+        }
+
         // ── праворуч угорі: розкладка ──
         Text {
             anchors.right: parent.right

@@ -53,6 +53,8 @@ _load_strings() {
         T[chk_net]="Перевірка мережевого з'єднання..."
         T[err_root]="Запускайте скрипт БЕЗ sudo!"
         T[err_lock]="Знайдено /var/lib/pacman/db.lck. Видаліть вручну."
+        T[chk_space]="Перевірка вільного місця..."
+        T[err_space]="Замало місця: на / потрібно ≥3 ГБ, на /boot ≥100 МБ (sudo pacman -Sc)."
         T[err_net]="Немає з'єднання з інтернетом. Перевірте мережу."
         T[sec_update]="ОНОВЛЕННЯ СИСТЕМИ"
         T[sec_wall]="ШПАЛЕРИ"
@@ -144,6 +146,8 @@ _load_strings() {
         T[chk_net]="Checking network connection..."
         T[err_root]="Run this script WITHOUT sudo!"
         T[err_lock]="Found /var/lib/pacman/db.lck. Remove it manually."
+        T[chk_space]="Checking free disk space..."
+        T[err_space]="Not enough space: need ≥3 GB on / and ≥100 MB on /boot (sudo pacman -Sc)."
         T[err_net]="No internet connection. Check your network."
         T[sec_update]="SYSTEM UPDATE"
         T[sec_wall]="WALLPAPERS"
@@ -430,6 +434,15 @@ post_ok; sleep 0.2
 post_line "$(t chk_lock)"
 if [ -f /var/lib/pacman/db.lck ]; then
     post_fail; echo; echo "$(t err_lock)"; exit 1
+fi
+post_ok; sleep 0.2
+
+# pacman, що впав посеред транзакції через «No space left», лишає систему напівоновленою
+post_line "$(t chk_space)"
+_av_root=$(df -B1M --output=avail / 2>/dev/null | tail -1 | tr -d ' ')
+_av_boot=99999; mountpoint -q /boot 2>/dev/null && _av_boot=$(df -B1M --output=avail /boot 2>/dev/null | tail -1 | tr -d ' ')
+if [ "${_av_root:-99999}" -lt 3072 ] || [ "${_av_boot:-99999}" -lt 100 ]; then
+    post_fail; echo; echo "$(t err_space)"; exit 1
 fi
 post_ok; sleep 0.2
 

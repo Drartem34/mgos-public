@@ -1,7 +1,21 @@
 #!/bin/bash
-# Область екрана → буфер обміну. Без hyprpicker (він перехоплював курсор разом зі slurp і вішав сесію).
-exec 9>"${XDG_RUNTIME_DIR:-/tmp}/mgos-screenshot.lock"
+# Область екрана → буфер обміну. Кадр фіксується в момент натискання (grim); медіа не зупиняємо.
+# (без hyprpicker: він перехоплював курсор разом зі slurp і вішав сесію)
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/mgos-screenshot.lock"
+exec 9>"$LOCK"
 if ! flock -n 9; then pkill -x slurp; exit 0; fi   # повторне натискання — скасувати
-geom=$(timeout 60 slurp -d) || exit 0
+tmp=$(mktemp --suffix=.ppm)
+cleanup() { rm -f "$tmp"; }
+trap cleanup EXIT
+# 1) зафіксувати кадр (музику/відео НЕ чіпаємо: кадр уже в файлі)
+grim -t ppm "$tmp" || exit 1   # ppm: без стиснення (PNG на весь екран = 2 с CPU)
+# 2) вибір області (fd 9 не віддаємо дітям)
+geom=$(timeout 60 slurp -d 9>&-) || exit 0
 [ -n "$geom" ] || exit 0
-grim -g "$geom" - | wl-copy -t image/png && ~/.local/bin/mgos-sound screen-capture
+# 3) вирізати з зафіксованого кадру (геометрія slurp у логічних px; масштаб — за розміром знімка)
+read -r gx gy gw gh < <(echo "$geom" | sed -E 's/^(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)$/\1 \2 \3 \4/')
+# масштаб: ширина знімка / логічна ширина монітора (без python — швидко)
+read -r lw < <(hyprctl monitors -j | jq -r '.[0] | (.width / .scale | floor)')
+read -r iw < <(head -c 20 "$tmp" | sed -n 2p | cut -d' ' -f1)
+crop=$(awk -v iw=$iw -v lw=$lw -v x=$gx -v y=$gy -v w=$gw -v h=$gh 'BEGIN{s=iw/lw; printf "%dx%d+%d+%d", w*s+.5, h*s+.5, x*s+.5, y*s+.5}')
+magick "$tmp" -crop "$crop" +repage -define png:compression-level=1 png:- 2>/dev/null | wl-copy -t image/png 9>&- && ~/.local/bin/mgos-sound screen-capture

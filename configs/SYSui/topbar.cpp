@@ -153,7 +153,7 @@ void reload_wal_colors() {
         if (!(v = parse_css_var(line, "--color1")).empty()) g_wal.danger = v;
         if (!(v = parse_css_var(line, "--foreground")).empty()) g_wal.fg = v;
     }
-    g_wal.accent = sysui::accent();   // єдиний акцент для всіх модулів (pywal або власний із налаштувань)
+    g_wal.accent = sysui::accent_ui();   // єдиний акцент для всіх модулів (pywal або власний із налаштувань)
     g_wal.color4 = g_wal.accent;      // активний воркспейс і Wi-Fi — теж акцентом, щоб усе було в одному стилі
 }
 
@@ -249,7 +249,7 @@ window.light-theme .module-box {
     background-color: $BUBBLE_BG_LIGHT;
     border: $BUBBLE_BORDER_LIGHT;
 }
-window.light-theme .module-box:hover { background-color: rgba(0, 0, 0, 0.1); }
+window.light-theme .module-box:hover { background-color: rgba(0, 0, 0, 0.07); }
 
 window.light-theme .mouse-lbl { color: $ACCENT; font-weight: bold; }
 
@@ -304,11 +304,11 @@ static std::string build_themed_css() {
         };
         const auto& st = sysui::settings();
         double op = st.topbar_opacity / 100.0;
-        tmpl = replace_all(tmpl, "$BUBBLE_BG_LIGHT", sysui::rgba("#f5f5f5", std::min(1.0, op + 0.1)));
+        tmpl = replace_all(tmpl, "$BUBBLE_BG_LIGHT", sysui::rgba("#fcfcfe", std::min(1.0, op + 0.15)));
         tmpl = replace_all(tmpl, "$BUBBLE_BORDER_LIGHT", st.topbar_border ? "1px solid rgba(0,0,0,0.1)" : "none");
         tmpl = replace_all(tmpl, "$BUBBLE_BG", sysui::rgba("#1e1e2e", op));
         tmpl = replace_all(tmpl, "$BUBBLE_BORDER", st.topbar_border ? "1px solid rgba(255,255,255,0.1)" : "none");
-        tmpl = replace_all(tmpl, "$MAC_BG_LIGHT", sysui::rgba("#f6f6f8", op));
+        tmpl = replace_all(tmpl, "$MAC_BG_LIGHT", sysui::rgba("#fcfcfe", op));
         tmpl = replace_all(tmpl, "$MAC_BORDER_LIGHT", st.topbar_border ? "1px solid rgba(0,0,0,0.08)" : "none");
         tmpl = replace_all(tmpl, "$MAC_BG", sysui::rgba("#16161c", op));
         tmpl = replace_all(tmpl, "$MAC_BORDER", st.topbar_border ? "1px solid rgba(255,255,255,0.08)" : "none");
@@ -566,7 +566,7 @@ static void on_tray_click(GtkGestureClick* gesture, int, double, double, gpointe
 }
 
 // ===================== ОНОВЛЕННЯ ДАНИХ (ПОЛІНГ) =====================
-namespace cpop { static std::string clock_suffix(); }   // clock_popover.h — фокус-таймер у бульбашці
+namespace cpop { static std::string clock_suffix(); void dnd_dot_new(GtkWidget*); }   // clock_popover.h — фокус-таймер у бульбашці
 
 static gboolean write_bubble_geo(gpointer);
 static gboolean update_clock(gpointer) {
@@ -1184,6 +1184,8 @@ static gboolean music_poll(gpointer) {
     return G_SOURCE_CONTINUE;
 }
 
+static guint g_music_poll_id = 0;
+
 static void on_spotify_appeared(GDBusConnection* conn, const gchar* name, const gchar*, gpointer) {
     g_dbus_proxy_new(conn, G_DBUS_PROXY_FLAGS_NONE, nullptr, name, "/org/mpris/MediaPlayer2",
                      "org.mpris.MediaPlayer2.Player", nullptr,
@@ -1193,11 +1195,13 @@ static void on_spotify_appeared(GDBusConnection* conn, const gchar* name, const 
                          if (g_spotify) g_object_unref(g_spotify);
                          g_spotify = p;
                          g_signal_connect(p, "g-properties-changed", G_CALLBACK(on_spotify_props_changed), nullptr);
+                         if (!g_music_poll_id) g_music_poll_id = g_timeout_add_seconds(10, music_poll, nullptr);
                          music_update();
                      }, nullptr);
 }
 
 static void on_spotify_vanished(GDBusConnection*, const gchar*, gpointer) {
+    if (g_music_poll_id) { g_source_remove(g_music_poll_id); g_music_poll_id = 0; }
     if (g_spotify) { g_object_unref(g_spotify); g_spotify = nullptr; }
     music_update();
 }
@@ -1274,7 +1278,6 @@ static GtkWidget* music_build() {
 static void music_init() {
     g_bus_watch_name(G_BUS_TYPE_SESSION, "org.mpris.MediaPlayer2.spotify", G_BUS_NAME_WATCHER_FLAGS_NONE,
                      on_spotify_appeared, on_spotify_vanished, nullptr, nullptr);
-    g_timeout_add_seconds(5, music_poll, nullptr);
 }
 
 // ===================== ГОДИННИК → БЛОК (календар, музика, таймер) =====================
@@ -1432,6 +1435,8 @@ static void activate(GtkApplication* app, gpointer user_data) {
     clock_bubble = create_clickable_box(clock_label, G_CALLBACK(on_clock_click));
     gtk_widget_set_cursor_from_name(clock_bubble, "pointer");
     gtk_box_append(GTK_BOX(center_box), clock_bubble);
+    cpop::dnd_dot_new(clock_bubble);
+    cpop::mini_ring_new(clock_bubble, topbar_window);
     cpop::attach_drop(clock_bubble, topbar_window);
 
     // --- ПРАВА ЧАСТИНА ---
@@ -1509,7 +1514,7 @@ static void activate(GtkApplication* app, gpointer user_data) {
     update_language(nullptr);
     update_network(nullptr);
     update_volume(nullptr); 
-    update_pseudo_tray(nullptr); g_timeout_add_seconds(3, update_pseudo_tray, nullptr);
+    update_pseudo_tray(nullptr); g_timeout_add_seconds(10, update_pseudo_tray, nullptr);
     update_mouse_battery(nullptr); g_timeout_add_seconds(30, update_mouse_battery, nullptr);
     update_periph(nullptr); g_timeout_add_seconds(10, update_periph, nullptr);
     bat_init();
@@ -1539,15 +1544,14 @@ static void activate(GtkApplication* app, gpointer user_data) {
         } else if (sfd >= 0) close(sfd);
     }
 
-    // Таймер для зміни теми
+    // Подієва підписка на зміну теми/налаштувань/pywal (GFileMonitor + GSettings, дебаунс 200 мс)
     auto* twd = new ThemeWatchData{topbar_window};
-    check_theme(twd);  
-    g_timeout_add_seconds(2, check_theme, twd);
-    
-    
-    // Перевірка Pywal (раз на секунду — перебудова CSS лише при реальній зміні файлу)
+    check_theme(twd);
     reload_wal_timer(nullptr);
-    g_timeout_add_seconds(1, reload_wal_timer, nullptr);
+    sysui::on_theme_change([twd]() {
+        check_theme(twd);
+        reload_wal_timer(nullptr);
+    });
     // раз на секунду, лише коли грають відео-шпалери: чи закривають вікна ≥85% кожного монітора
     g_timeout_add_seconds(1, [](gpointer) -> gboolean {
         bool cov = false;

@@ -579,7 +579,7 @@ PANEL_DEFAULTS = {
     "dock_icon_size": 38, "dock_magnify": True, "dock_magnify_pct": 160, "dock_reserve": False, "dock_minimize_drag": True, "dock_stash_layout": "grid",
     "cc_opacity": 78, "watchdog": True, "sys_popups": True,
     "dock_files": True, "dock_files_source": "both", "dock_files_count": 4, "dock_files_days": 3,
-    "dock_q_stash": False, "dock_stash_zram": True, "dock_recent": True, "dock_recent_count": 15, "osd_position": "bottom", "notify_position": "bottom",
+    "dock_q_stash": False, "dock_stash_zram": True, "dock_recent": True, "dock_fx3d": True, "dock_sysmon": True, "dock_recent_count": 15, "osd_position": "bottom", "notify_position": "bottom",
     "sddm_theme": "pixel", "sddm_bg_mode": "wallpaper", "sddm_pixel_size": 6, "sddm_dim": 25, "sddm_blur": False,
     "sddm_clock_style": "wave", "sddm_clock24": True, "sddm_seconds": True, "sddm_pixel_avatar": False,
     "topbar_power": True, "panel_font": "SF Pro Display", "pixel_style": "waves", "eco_fs_blur": True,
@@ -696,17 +696,47 @@ def hypr_monitors():
 MGOS_FAN = str(Path.home() / ".local/bin/mgos-fan")
 
 
+_GPU_T = {"t": None, "ts": 0.0, "busy": False}
+
+
+def _gpu_temp():
+    """Температура NVIDIA — nvidia-smi у фоновому потоці, кеш 10 с, UI не чекає."""
+    import threading
+    now = time.time()
+    if not _GPU_T["busy"] and now - _GPU_T["ts"] > 10 and shutil.which("nvidia-smi"):
+        _GPU_T["busy"] = True
+        def run():
+            try:
+                out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+                                     capture_output=True, text=True, timeout=4).stdout.split()
+                _GPU_T["t"] = int(float(out[0])) if out else None
+            except Exception:
+                _GPU_T["t"] = None
+            _GPU_T["ts"] = time.time(); _GPU_T["busy"] = False
+        threading.Thread(target=run, daemon=True).start()
+    return _GPU_T["t"]
+
+
+def temp_color(t):
+    return "#30d158" if t < 60 else "#ff9f0a" if t < 80 else "#ff453a"
+
+
 def fan_status():
     """rpm/temp/profile/mode/writable/split — напряму з sysfs, БЕЗ процесів (викликається раз на 2 с з UI-потоку).
     Кулер Samsung — лише профілі прошивки, без PWM; логіка режимів — у ~/.local/bin/mgos-fan."""
     def rd(path, default=""):
         try: return Path(path).read_text().strip()
         except Exception: return default
-    st = {"rpm": "0", "temp": "0"}
-    for h in Path("/sys/class/hwmon").glob("hwmon*"):
+    st = {"rpm": "0", "temp": "0", "sensors": []}
+    for h in sorted(Path("/sys/class/hwmon").glob("hwmon*")):
         name = rd(h / "name")
         if name == "acpi_fan": st["rpm"] = rd(h / "fan1_input", "0")
         elif name == "coretemp": st["temp"] = str(int(rd(h / "temp1_input", "0") or 0) // 1000)
+        elif name == "nvme":
+            v = rd(h / "temp1_input")
+            if v.lstrip("-").isdigit() and int(v) > 0: st["sensors"].append(("NVMe", int(v) // 1000))
+    g = _gpu_temp()
+    if g: st["sensors"].insert(0, ("GPU", g))
     pp = "/sys/firmware/acpi/platform_profile"
     st["profile"] = rd(pp)
     st["mode"] = rd(Path.home() / ".config/mgos/fan.conf", "auto") or "auto"
@@ -736,6 +766,33 @@ def save_fan_curve(pts):
         f.write("# mgOS: крива кулера (°C  відсоток). 0–25 економ · 25–50 тихий · 50–75 баланс · 75–100 макс\n")
         f.write("".join(f"{t} {v}\n" for t, v in pts))
     os.replace(tmp, FAN_CURVE_FILE)
+
+
+class StatTile(QWidget):
+    """Плитка-віджет: назва, велике значення кольором стану, підпис."""
+    def __init__(self, title, parent=None):
+        super().__init__(parent)
+        self.title = title
+        self.value, self.sub, self.color = "—", "", "#8e8e93"
+        self.setMinimumSize(130, 78)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set(self, value, sub, color):
+        self.value, self.sub, self.color = value, sub, color
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rr = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(T["card_border"], 1)); p.setBrush(T["card"]); p.drawRoundedRect(rr, 14, 14)
+        f = QFont(FONT_UI); f.setPixelSize(11); f.setWeight(QFont.Weight.DemiBold); p.setFont(f)
+        p.setPen(QColor(T["text2"])); p.drawText(QRectF(14, 10, self.width() - 28, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.title.upper())
+        f = QFont(FONT_UI); f.setPixelSize(24); f.setWeight(QFont.Weight.Bold); p.setFont(f)
+        p.setPen(QColor(self.color) if self.value != "—" else QColor(T["text2"]))
+        p.drawText(QRectF(14, 27, self.width() - 28, 30), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.value)
+        if self.sub:
+            f = QFont(FONT_UI); f.setPixelSize(10); p.setFont(f); p.setPen(QColor(T["text2"]))
+            p.drawText(QRectF(14, 55, self.width() - 28, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.sub)
 
 
 class FanCurveWidget(QWidget):
@@ -3687,7 +3744,7 @@ PAGES = [
     ("keyboard", "Клавіатура", G["keyboard"], "#8e8e93", 3),
     ("magickb", "Magic Keyboard", G["keyboard"], "#c7c7cc", 3),
     ("games", "Ігри", "\U000F0297", "#ff453a", 5),
-    ("power", "Батарея", G["battery"], "#30d158", 4),
+    ("power", "Продуктивність", "\U000F04C5", "#ff9f0a", 4),   # id «power» лишився — на нього посилаються --page і док
     ("system", "Система", G["cog"], "#8e8e93", 4),
     ("about", "Про систему", G["info"], "#8e8e93", 4),
     ("help", "Довідка", "\U000F02D7", "#0a84ff", 4),
@@ -5453,6 +5510,11 @@ class MeguminSettings(QWidget):
                        self.sw("dock_recent", True)),
             SettingRow("", "", "Скільки закритих програм", "", self.sl("dock_recent_count", 1, 15, "")),
         ]))
+        self.section(lay, "Вигляд іконок")
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "3D-ефект іконок", "Легка тінь і блік по контуру іконок, як у macOS", self.sw("dock_fx3d", True)),
+            SettingRow("", "", "Показувати навантаження ПК", "CPU і RAM у правій частині доку", self.sw("dock_sysmon", True)),
+        ]))
         self.section(lay, "Недавні файли")
         lay.addWidget(self.create_card([
             SettingRow("", "", "Показувати недавні файли", "ЛКМ — відкрити, СКМ — у теці, можна перетягнути", self.sw("dock_files", True)),
@@ -5551,7 +5613,14 @@ class MeguminSettings(QWidget):
                 st = open(d + "/status").read().strip()
                 bat = f"Заряд {cap}% · " + {"Charging": "заряджається", "Discharging": "від батареї", "Full": "заряджена"}.get(st, "від мережі")
             except Exception: pass
-        self.hero(lay, "power", bat or "Режим енергоспоживання процесора.")
+        self.hero(lay, "power", bat or "Температури, кулери та режим живлення.")
+        try: self.page_words[self._building] += ["батарея", "температура", "кулер", "вентилятор", "продуктивність", "сенсори"]
+        except Exception: pass
+        tiles = QWidget(); tl = QHBoxLayout(tiles); tl.setContentsMargins(0, 0, 0, 0); tl.setSpacing(10)
+        self.perf_tiles = {k: StatTile(n) for k, n in (("cpu", "Процесор"), ("gpu", "Відеокарта"), ("fan1", "Кулер"), ("nvme", "Диск NVMe"))}
+        for t in self.perf_tiles.values(): tl.addWidget(t)
+        lay.addWidget(tiles)
+        self.section(lay, "Живлення")
         lay.addWidget(self.create_card([
             SettingRow("", "", "Режим живлення", "Економ — довше від батареї, Макс — для ігор",
                        PowerProfileSelector(self.settings.get("power_profile", "balanced"), self.save_setting)),
@@ -5614,6 +5683,18 @@ class MeguminSettings(QWidget):
         txt = f"Зараз: {spin} · CPU {st.get('temp', '?')}°C · крива прошивки «{names.get(st.get('profile', ''), st.get('profile', '?'))}»"
         try: row.desc_lbl.setText(txt)
         except Exception: pass
+        tiles = getattr(self, "perf_tiles", None)
+        if tiles:
+            try:
+                cpu = int(st.get("temp", "0") or 0)
+                sens = dict(st.get("sensors", []))
+                tiles["cpu"].set(f"{cpu}°C" if cpu else "—", "", temp_color(cpu))
+                g = sens.get("GPU")
+                tiles["gpu"].set(f"{g}°C" if g else "—", "", temp_color(g or 0))
+                tiles["fan1"].set(f"{rpm}" if rpm else "стоїть", "об/хв" if rpm else "", ACCENT[0])
+                n = sens.get("NVMe")
+                tiles["nvme"].set(f"{n}°C" if n else "—", "", "#30d158" if (n or 0) < 55 else "#ff9f0a" if (n or 0) < 70 else "#ff453a")
+            except RuntimeError: pass
         fc = getattr(self, "fan_curve", None)
         if fc is not None:
             try: fc.set_live(int(st.get("temp", "0") or 0), rpm)

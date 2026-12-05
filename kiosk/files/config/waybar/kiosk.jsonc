@@ -24,11 +24,11 @@
 
     "cpu": {
         "format": " CPU: {usage}%",
-        "interval": 10
+        "interval": 20
     },
     "memory": {
         "format": " RAM: {}%",
-        "interval": 15
+        "interval": 30
     },
     "clock": {
         "format": "{:%H:%M}",

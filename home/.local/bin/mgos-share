@@ -502,17 +502,19 @@ def notify_link(dev_name, url, text, icon="mail-attachment"):
             return
         title = text.replace(url, "").strip() if text else ""
         body = f"{html.escape(title[:200])}\n{html.escape(url)}" if title else html.escape(url)
+        # Хук dunst одразу закриває сповіщення (дії «Відкрити» не спрацьовують), тому
+        # посилання, яке власник сам надіслав на ПК, відкриваємо одразу + кладемо в буфер.
+        copy_text(url)
         try:
-            r = subprocess.run(["notify-send", "-a", "Mg Share", "-i", icon, "-A", "default=Відкрити",
-                                "-A", "copy=Копіювати", f"Посилання від {dev_name}", body],
-                               capture_output=True, text=True, timeout=600).stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
-            return
-        if r == "default":
             subprocess.Popen(["xdg-open", url], start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        elif r == "copy":
-            copy_text(url)
+        except OSError:
+            pass
+        try:
+            subprocess.run(["notify-send", "-a", "Mg Share", "-i", icon,
+                            f"Посилання від {dev_name} — відкрито", body], timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     threading.Thread(target=run, daemon=True).start()
 
 

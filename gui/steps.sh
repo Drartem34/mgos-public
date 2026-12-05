@@ -183,9 +183,18 @@ refresh_keyring() {
     local k=(archlinux-keyring)
     grep -q '^\[endeavouros\]' /etc/pacman.conf && k+=(endeavouros-keyring)
     grep -q '^\[chaotic-aur\]' /etc/pacman.conf && k+=(chaotic-keyring)
+    # зламаний/порожній /etc/pacman.d/gnupg (свіжа система, ручне видалення) — pacman не перевірить жодного підпису
+    if ! sudo test -s /etc/pacman.d/gnupg/pubring.gpg && ! sudo test -s /etc/pacman.d/gnupg/pubring.kbx; then
+        msg "Ініціалізую ключі pacman (pacman-key --init)"
+        sudo pacman-key --init >/dev/null 2>&1; sudo pacman-key --populate >/dev/null 2>&1
+    fi
     # -Sy лише для keyring (офіційний виняток) і ОДРАЗУ повний -Su: база й система не розходяться —
     # інакше наступний «yay -S pkg» = часткове оновлення (ламає бібліотеки)
-    sudo pacman -Sy --needed --noconfirm "${k[@]}" || return 1
+    if ! sudo pacman -Sy --needed --noconfirm "${k[@]}"; then
+        # сам keyring підписано ключем, якого ще немає в старій базі — оновити довіру з наявного пакета й повторити
+        sudo pacman-key --populate >/dev/null 2>&1
+        sudo pacman -Sy --needed --noconfirm "${k[@]}" || return 1
+    fi
     sudo pacman-key --populate "${k[@]%-keyring}" >/dev/null 2>&1
     msg "pacman -Su (повне оновлення після ключів)"
     sudo pacman -Su --noconfirm || return 1
@@ -444,7 +453,23 @@ step_retry_pkgs() {
 step_preflight() {
     msg "Користувач"; [ "$EUID" -ne 0 ] || { echo "Не запускай інсталятор від root"; return 1; }
     sub 1/4; msg "Блокування pacman"
-    [ ! -f /var/lib/pacman/db.lck ] || { echo "pacman зайнятий (/var/lib/pacman/db.lck). Закрий інші оновлення."; return 1; }
+    if [ -f /var/lib/pacman/db.lck ]; then
+        if pgrep -x 'pacman|yay|paru|pamac|packagekitd' >/dev/null 2>&1; then
+            echo "pacman зайнятий (/var/lib/pacman/db.lck). Закрий інші оновлення."
+        else
+            echo "Залишився старий /var/lib/pacman/db.lck (pacman не запущено — попереднє оновлення обірвалось)."
+            echo "Видали його: sudo rm /var/lib/pacman/db.lck — і натисни «Повторити»."
+        fi
+        return 1
+    fi
+    # місце: pacman, що впав посеред транзакції через «No space left», лишає систему напівоновленою
+    local av
+    av=$(df -B1M --output=avail / 2>/dev/null | tail -1 | tr -d ' ')
+    if [ -n "$av" ] && [ "$av" -lt 3072 ]; then echo "На / вільно лише ${av} МБ — потрібно ≥3 ГБ. Звільни місце (sudo pacman -Sc)."; return 1; fi
+    if mountpoint -q /boot 2>/dev/null; then
+        av=$(df -B1M --output=avail /boot 2>/dev/null | tail -1 | tr -d ' ')
+        if [ -n "$av" ] && [ "$av" -lt 100 ]; then echo "На /boot вільно лише ${av} МБ — initramfs нового ядра не поміститься (потрібно ≥100 МБ)."; return 1; fi
+    fi
     sub 2/4; msg "Права sudo"
     sudo true || { echo "sudo не дав доступу"; return 1; }
     sub 3/4; msg "Мережа"
@@ -482,6 +507,14 @@ step_btrfs_snapshot() {
     tmp=$(mktemp -d) || return 0
     stamp=$(date +%Y%m%d-%H%M%S); snap="@mgos-snap-$stamp"
     msg "Знімок btrfs: $snap"
+    # окремий /boot (ESP vfat) знімок не охоплює: після відкату @ старі модулі + нове ядро = не завантажиться.
+    # Кладемо копію ядер/initramfs усередину @ перед знімком (у живій системі потім прибираємо).
+    local bootbk=""
+    if mountpoint -q /boot 2>/dev/null && [ "$(findmnt -no FSTYPE /boot 2>/dev/null)" != btrfs ]; then
+        bootbk=/.mgos-boot-backup
+        sudo rm -rf "$bootbk"; sudo mkdir -p "$bootbk"
+        sudo cp -a /boot/vmlinuz-* /boot/initramfs-* /boot/*-ucode.img "$bootbk/" 2>/dev/null
+    fi
     if sudo mount -o subvolid=5 "$dev" "$tmp" 2>/dev/null && [ -d "$tmp/@" ]; then
         if sudo btrfs subvolume snapshot -r "$tmp/@" "$tmp/$snap" >/dev/null; then
             # лишаємо keep останніх
@@ -491,6 +524,7 @@ step_btrfs_snapshot() {
         else ok=0; fi
     else ok=0; fi
     sudo umount "$tmp" 2>/dev/null; rmdir "$tmp" 2>/dev/null
+    [ -n "$bootbk" ] && sudo rm -rf "$bootbk"
     if [ "$ok" != 1 ]; then msg "Знімок btrfs не створено — продовжую без нього"; return 0; fi
     local note="/root/MGOS-ROLLBACK.txt"
     sudo tee "$note" >/dev/null <<EOF
@@ -506,6 +540,9 @@ mgOS: відкат системи після невдалого оновленн
 Якщо там subvolid=… або задано «btrfs subvolume set-default» — після snapshot зроби:
   btrfs subvolume set-default /mnt/@   (і/або заміни subvolid= на subvol=/@ у fstab та rootflags)
 Окремі підтоми (@home, @log, @cache) знімок не охоплює — особисті файли не чіпаються.
+${bootbk:+ОКРЕМИЙ /boot: ядра на момент знімка лежать у /mnt/@/.mgos-boot-backup/. Перед reboot
+  змонтуй /boot (ESP) у /mnt2 і скопіюй: cp -a /mnt/@/.mgos-boot-backup/* /mnt2/ — інакше старі модулі
+  не підійдуть до нового ядра і система не завантажиться.}
 EOF
     [ -n "${CACHE:-}" ] && printf '%s\n' "$snap" > "$CACHE/btrfs-snap" 2>/dev/null
     echo "Знімок $snap створено. Відкат — інструкція в /root/MGOS-ROLLBACK.txt (mount -o subvolid=5 $dev /mnt; mv @ → @broken; snapshot $snap → @)"
