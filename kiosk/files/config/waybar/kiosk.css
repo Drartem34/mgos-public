@@ -92,7 +92,7 @@ window#waybar {
 }
 
 /* Модулі: чорний фон, чисто білі символи */
-#clock, #battery, #cpu, #memory, #custom-volume, #backlight {
+#clock, #battery, #cpu, #memory, #language, #custom-mouse, #backlight {
     padding: 2px 8px;
     background-color: transparent;
     color: #ffffff;
@@ -105,18 +105,8 @@ window#waybar {
 }
 
 /* Анімований модуль гучності */
-#custom-volume {
-    min-width: 56px;
-    transition: all 0.2s ease-in-out;
-}
-
-#custom-volume.bar {
-    color: #ffffff;
-    font-weight: bold;
-}
-
-#custom-volume.muted {
-    color: rgba(255, 255, 255, 0.4);
+#custom-mouse.low {
+    color: rgba(255, 255, 255, 0.5);
 }
 
 /* Батарея: чисто білий колір */

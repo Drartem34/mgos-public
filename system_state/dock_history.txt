@@ -1,5 +1,8 @@
-claude-chat|kitty|claude-chat
+megumin-settings|preferences-system|sh
+kitty|kitty|kitty
 org.gnome.nautilus|org.gnome.nautilus|nautilus
+mpv|mpv|mpv
+claude-chat|kitty|claude-chat
 hyprland-donate-screen|application-x-executable|hyprland-donate-screen
 com.megumin.installer|com.megumin.installer|"/home/doki/.local/share/mgos/recovery/install-gui.sh"
 org.gnome.diskutility|org.gnome.DiskUtility|gnome-disks
@@ -7,5 +10,4 @@ steam|steam|steam
 steam_app_1682970|/home/doki/.local/share/icons/hicolor/256x256/apps/steam_icon_1682970.png|steam -applaunch 1682970
 mgos-zram-setup|kitty|mgos-zram-setup
 thunar|thunar|thunar
-mpv|mpv|mpv
 mgos-recovery|kitty|mgos-recovery

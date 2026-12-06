@@ -106,6 +106,7 @@ hyprpicker
 hyprshot
 ignis-gvc-git
 inetutils
+intel-media-driver
 intel-ucode
 inter-font
 inxi
