@@ -22,6 +22,8 @@
 #include <glib-unix.h>
 #include "sysui_common.h"
 #include <array>
+#include <fcntl.h>
+#include <linux/input.h>
 
 using json = nlohmann::json;
 
@@ -1588,6 +1590,10 @@ static void activate(GtkApplication* app, gpointer user_data) {
     update_fullscreen(nullptr);
 }
 
+static bool g_swipe_active = false, g_swipe_raised = false, g_fs_under_want = false;
+static int g_layer_under = -1;
+static guint g_swipe_end_timer = 0, g_fade_tid = 0;
+
 // Повноекранне вікно (fullscreen 2, не «максимізація») на активному робочому столі → ховаємо топбар.
 // Інакше невидимий під вікном шар далі ловить мишку вгорі екрана — Firefox не показує вкладки.
 static gboolean update_fullscreen(gpointer) {
@@ -1605,12 +1611,95 @@ static gboolean update_fullscreen(gpointer) {
     // гортанні 1→2(fullscreen)→3 обидві копії були б на екрані одночасно («топбар дублюється»).
     // Натомість переносимо шар під вікна: fullscreen-вікно просто накриває панель, без анімацій.
     if (fs != g_eco_fs) { g_eco_fs = fs; eco_wallpaper_pause(fs); }
-    static int under = -1;
-    if ((int)fs != under) {
-        under = fs;
+    g_fs_under_want = fs;
+    if (g_swipe_active) return G_SOURCE_REMOVE;   // під час жесту панель лишається поверх; swipe_end поверне стан
+    if ((int)fs != g_layer_under) {
+        g_layer_under = fs;
         gtk_layer_set_layer(GTK_WINDOW(topbar_window), fs ? GTK_LAYER_SHELL_LAYER_BOTTOM : GTK_LAYER_SHELL_LAYER_TOP);
     }
     return G_SOURCE_REMOVE;
+}
+
+// ── Жест 3/4 пальці на тачпаді: топбар плавно з'являється поверх вікон і зникає після жесту ──
+static void swipe_fade_to(double target, int ms, void (*done)()) {
+    struct F { double from, to; gint64 t0; int ms; void (*done)(); };
+    if (g_fade_tid) { g_source_remove(g_fade_tid); g_fade_tid = 0; }
+    auto* f = new F{gtk_widget_get_opacity(topbar_window), target, g_get_monotonic_time(), ms, done};
+    g_fade_tid = g_timeout_add(16, [](gpointer d) -> gboolean {
+        auto* f = (F*)d;
+        double p = (g_get_monotonic_time() - f->t0) / (f->ms * 1000.0);
+        if (p > 1) p = 1;
+        double e = p * p * (3 - 2 * p);
+        gtk_widget_set_opacity(topbar_window, f->from + (f->to - f->from) * e);
+        if (p < 1) return G_SOURCE_CONTINUE;
+        auto dn = f->done; delete f;
+        g_fade_tid = 0;
+        if (dn) dn();
+        return G_SOURCE_REMOVE;
+    }, f);
+}
+
+static gboolean swipe_begin(gpointer) {
+    if (!topbar_window || !sysui::settings().topbar_swipe_show) return G_SOURCE_REMOVE;
+    if (g_swipe_end_timer) { g_source_remove(g_swipe_end_timer); g_swipe_end_timer = 0; }
+    if (g_swipe_active) return G_SOURCE_REMOVE;
+    g_swipe_active = true;
+    if (g_layer_under == 1) {   // панель під fullscreen-вікном → піднімаємо й плавно проявляємо
+        gtk_widget_set_opacity(topbar_window, 0.0);
+        gtk_layer_set_layer(GTK_WINDOW(topbar_window), GTK_LAYER_SHELL_LAYER_TOP);
+        g_layer_under = 0;
+        g_swipe_raised = true;
+        swipe_fade_to(1.0, 200, nullptr);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean swipe_end_now(gpointer) {
+    g_swipe_end_timer = 0;
+    if (!g_swipe_active) return G_SOURCE_REMOVE;
+    g_swipe_active = false;
+    update_fullscreen(nullptr);   // оновить g_fs_under_want (шар повернеться вниз лише за потреби)
+    if (g_swipe_raised) {
+        g_swipe_raised = false;
+        if (g_fs_under_want) swipe_fade_to(0.0, 250, []() {
+            if (g_swipe_active) return;
+            gtk_layer_set_layer(GTK_WINDOW(topbar_window), GTK_LAYER_SHELL_LAYER_BOTTOM);
+            g_layer_under = 1;
+            gtk_widget_set_opacity(topbar_window, 1.0);
+        });
+        else swipe_fade_to(1.0, 100, nullptr);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean swipe_end(gpointer) {
+    if (g_swipe_end_timer) g_source_remove(g_swipe_end_timer);
+    g_swipe_end_timer = g_timeout_add(450, swipe_end_now, nullptr);   // дочекатись завершення анімації Hyprland
+    return G_SOURCE_REMOVE;
+}
+
+// Блокуюче читання evdev тачпада (без поллінгу): BTN_TOOL_TRIPLETAP/QUADTAP = жест
+void listen_touchpad_gesture() {
+    std::string path;
+    for (int i = 0; i < 64 && path.empty(); i++) {
+        std::ifstream f("/sys/class/input/event" + std::to_string(i) + "/device/name");
+        std::string n; std::getline(f, n);
+        if (n.find("ouchpad") != std::string::npos) path = "/dev/input/event" + std::to_string(i);
+    }
+    if (path.empty()) return;
+    int fd = open(path.c_str(), O_RDONLY);
+    if (fd < 0) return;
+    struct input_event ev;
+    bool on = false, t3 = false, t4 = false;
+    while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+        if (ev.type != EV_KEY) continue;
+        if (ev.code == BTN_TOOL_TRIPLETAP) t3 = ev.value; else if (ev.code == BTN_TOOL_QUADTAP) t4 = ev.value; else continue;
+        bool now = t3 || t4;
+        if (now == on) continue;
+        on = now;
+        g_idle_add(on ? swipe_begin : swipe_end, nullptr);
+    }
+    close(fd);
 }
 
 void listen_hyprland_ipc() {
@@ -1723,6 +1812,8 @@ int main(int argc, char **argv) {
     sysui::mem_init();
     std::thread ipc_thread(listen_hyprland_ipc);
     ipc_thread.detach();
+    std::thread tp_thread(listen_touchpad_gesture);
+    tp_thread.detach();
     std::thread vol_thread(listen_volume_ipc);
     vol_thread.detach();
     std::thread net_thread(listen_network_ipc);
