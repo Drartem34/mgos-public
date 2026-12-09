@@ -410,8 +410,12 @@ button.x:hover { background: rgba(255,90,110,0.85); }
 .mode-card { background-color: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.07);
              border-radius: 18px; padding: 16px; box-shadow: none; background-image: none;
              transition: transform 260ms cubic-bezier(0.34,1.56,0.64,1), background-color 200ms, border-color 200ms; }
-.mode-card:hover { background-color: rgba(255,255,255,0.09); border-color: @A50@; transform: scale(1.03); }
+.mode-card:hover { background-color: rgba(255,255,255,0.09); border-color: @A50@; transform: scale(1.012); }
 .mode-card:active { transform: scale(0.97); }
+.mode-card.recommended { border-color: @A50@; background-color: @SOFT@; }
+.mgos label.mode-when { font-size: 11px; font-weight: 700; color: @A@; }
+.mode-arrow { font-family: "JetBrainsMono Nerd Font"; font-size: 18px; opacity: 0.35; margin-left: 6px; }
+.mode-card:hover .mode-arrow { opacity: 0.9; }
 .mode-icon { font-family: "JetBrainsMono Nerd Font"; font-size: 26px; color: @A@; background-color: @SOFT@;
              border-radius: 14px; min-width: 52px; min-height: 52px; }
 .mode-title { font-size: 15px; font-weight: 800; }
@@ -978,7 +982,7 @@ static void finish_all() {
     bool warn = !g_problems.empty();
     gtk_label_set_text(GTK_LABEL(g_done_icon), warn ? "󰀦" : "󰄬");
     if (warn) gtk_widget_add_css_class(g_done_icon, "warn"); else gtk_widget_remove_css_class(g_done_icon, "warn");
-    gtk_label_set_text(GTK_LABEL(g_done_title), warn ? "Майже готово — виріши, що робити з проблемами" : (R.mode == Mode::Update ? "Систему оновлено" : R.mode == Mode::Kiosk ? "kioskOS готова!" : "Megumin OS 6.5 готова!"));
+    gtk_label_set_text(GTK_LABEL(g_done_title), warn ? "Майже готово — виріши, що робити з проблемами" : (R.mode == Mode::Update ? "Систему оновлено" : R.mode == Mode::Kiosk ? "kioskOS готова!" : "Megumin OS 6.6 готова!"));
     std::string sub = std::string(mode_title(R.mode)) + " за " + fmt_time(R.elapsed) +
         (R.mode == Mode::Kiosk ? ".  Вхід: у меню сесій SDDM обери «kiosk» (або «mgOS»), з TTY — команда kiosk" : "") +
         ".  Не подобається результат — «Скасувати все» поверне систему як було.  Лог: " + R.log_path +
@@ -1029,7 +1033,7 @@ static void begin_run() {
     }
     g_logf.open(R.log_path, std::ios::app);
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(g_log_view)), "", -1);
-    log_line(std::string("== Megumin OS 6.5 — ") + mode_title(R.mode) + " ==");
+    log_line(std::string("== Megumin OS 6.6 — ") + mode_title(R.mode) + " ==");
     build_run_rows();
     g_pause_req = false; g_cancel_req = false;
     gtk_widget_set_visible(g_close_banner, FALSE);
@@ -1598,25 +1602,36 @@ static void open_rollback() {
 
 static void show_home() {
     refresh_resume();
-    gtk_label_set_text(GTK_LABEL(g_subtitle), "Інсталятор · встановлення, відновлення, оновлення, kioskOS");
+    gtk_label_set_text(GTK_LABEL(g_subtitle), "Встановлення, оновлення й відновлення системи");
     gtk_stack_set_visible_child_name(GTK_STACK(g_stack), "home");
 }
 
-static GtkWidget* mode_card(const char* icon, const char* title, const char* desc, const std::string& meta, Mode m, int wchars = 22) {
+static GtkWidget* mode_card(const char* icon, const char* title, const char* desc, const std::string& meta, Mode m, bool recommended = false, const char* when = nullptr) {
     GtkWidget* b = gtk_button_new();
     gtk_widget_add_css_class(b, "mode-card");
+    if (recommended) gtk_widget_add_css_class(b, "recommended");
     gtk_widget_set_cursor_from_name(b, "pointer");
     gtk_widget_set_hexpand(b, TRUE);
-    GtkWidget* col = vbox(8);
+    GtkWidget* row = hbox(14);
     GtkWidget* ic = label(icon, "mode-icon", 0.5);
-    gtk_widget_set_halign(ic, GTK_ALIGN_START);
-    gtk_box_append(GTK_BOX(col), ic);
-    gtk_box_append(GTK_BOX(col), label(title, "mode-title"));
-    GtkWidget* d = label(desc, "mode-desc"); gtk_label_set_wrap(GTK_LABEL(d), TRUE); gtk_label_set_max_width_chars(GTK_LABEL(d), wchars);
-    gtk_widget_set_vexpand(d, TRUE); gtk_widget_set_valign(d, GTK_ALIGN_START);
+    gtk_widget_set_valign(ic, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(row), ic);
+    GtkWidget* col = vbox(3);
+    gtk_widget_set_hexpand(col, TRUE); gtk_widget_set_valign(col, GTK_ALIGN_CENTER);
+    GtkWidget* tr = hbox(8);
+    gtk_box_append(GTK_BOX(tr), label(title, "mode-title"));
+    if (recommended) gtk_box_append(GTK_BOX(tr), label("РЕКОМЕНДУЮ", "tag"));
+    gtk_box_append(GTK_BOX(col), tr);
+    if (when) gtk_box_append(GTK_BOX(col), label(when, "mode-when"));
+    GtkWidget* d = label(desc, "mode-desc"); gtk_label_set_wrap(GTK_LABEL(d), TRUE); gtk_label_set_max_width_chars(GTK_LABEL(d), 60);
     gtk_box_append(GTK_BOX(col), d);
-    gtk_box_append(GTK_BOX(col), label(meta, "small"));
-    gtk_button_set_child(GTK_BUTTON(b), col);
+    gtk_box_append(GTK_BOX(row), col);
+    GtkWidget* side = vbox(2); gtk_widget_set_valign(side, GTK_ALIGN_CENTER); gtk_widget_set_halign(side, GTK_ALIGN_END);
+    GtkWidget* ml = label(meta, "small", 1.0); gtk_label_set_justify(GTK_LABEL(ml), GTK_JUSTIFY_RIGHT);
+    gtk_box_append(GTK_BOX(side), ml);
+    gtk_box_append(GTK_BOX(row), side);
+    gtk_box_append(GTK_BOX(row), label("󰅂", "mode-arrow"));
+    gtk_button_set_child(GTK_BUTTON(b), row);
     g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         Mode m = (Mode)GPOINTER_TO_INT(d);
         if (m == Mode::Check) open_check(); else open_options(m, false);
@@ -1638,7 +1653,7 @@ static GtkWidget* build_welcome() {
     gtk_box_append(GTK_BOX(p), label("󰄬", "big-icon", 0.5));
     gtk_box_append(GTK_BOX(p), label("Все готово до роботи", "h1", 0.5));
     GtkWidget* sub = label(kiosk ? "kioskOS встановлено. Тиха, енергоощадна сесія — для браузера, документів і довгої роботи від батареї."
-                                 : "Megumin OS 6.5 встановлено і налаштовано під цей комп'ютер. Ласкаво просимо!", "dimtxt", 0.5);
+                                 : "Megumin OS 6.6 встановлено і налаштовано під цей комп'ютер. Ласкаво просимо!", "dimtxt", 0.5);
     gtk_label_set_wrap(GTK_LABEL(sub), TRUE); gtk_label_set_justify(GTK_LABEL(sub), GTK_JUSTIFY_CENTER);
     gtk_box_append(GTK_BOX(p), sub);
 
@@ -1775,43 +1790,41 @@ static GtkWidget* build_home() {
     gtk_widget_set_visible(g_selfupd_box, FALSE);
     gtk_box_append(GTK_BOX(p), g_selfupd_box);
 
-    gtk_box_append(GTK_BOX(p), label("Що робимо?", "h1"));
+    // чи вже стоїть mgOS на цій системі → що радити
+    bool installed = g_file_test((std::string(g_get_home_dir()) + "/.config/SYSui").c_str(), G_FILE_TEST_IS_DIR);
     std::string snap = trim(read_text(g_dir + "/system_state/snapshot_date.txt"));
     int npk = 0; { std::istringstream is(read_text(g_dir + "/pkglist.txt")); std::string l; while (std::getline(is, l)) if (!trim(l).empty()) npk++; }
-    GtkWidget* cards = gtk_grid_new();
-    gtk_grid_set_row_spacing(GTK_GRID(cards), 12); gtk_grid_set_column_spacing(GTK_GRID(cards), 12);
-    gtk_grid_set_column_homogeneous(GTK_GRID(cards), TRUE); gtk_grid_set_row_homogeneous(GTK_GRID(cards), TRUE);
-    // 3 колонки: п'ята картка (kioskOS) не робить вікно вищим за екран ноутбука
-    gtk_grid_attach(GTK_GRID(cards), mode_card("󰏔", "Встановити", "Повне встановлення Megumin OS 6.5 на чистий Arch Linux — система 1 в 1 як у знімку", "≈ 30–90 хв", Mode::Install), 0, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(cards), mode_card("󰁯", "Відновити", "Повернути конфіги, панелі, тему й служби до знімка mgOS", snap.empty() ? "зі знімка" : "знімок від " + snap, Mode::Restore), 1, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(cards), mode_card("󰚰", "Оновити", "Знайти й оновити застарілі пакети mgOS, доставити відсутні", std::to_string(npk) + " пакетів у знімку", Mode::Update), 2, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(cards), mode_card("󰓙", "Перевірити", "Діагностика: що зламано, чого бракує, що відрізняється від знімка", "≈ 2 с · нічого не змінює", Mode::Check), 0, 1, 1, 1);
     std::string ksnap = trim(read_text(g_dir + "/kiosk/files/snapshot_date.txt"));
-    gtk_grid_attach(GTK_GRID(cards), mode_card("󰂄", "Встановити kioskOS",
-        "Енергоощадна kiosk-сесія поруч із mgOS: Hyprland без анімацій і шпалер, оптимізований Firefox, тиша й 2× автономність. Економія — лише в kiosk",
-        ksnap.empty() ? "знімка немає — kiosk/sync_kiosk.sh" : "≈ 10–25 хв · знімок від " + ksnap, Mode::Kiosk, 30), 1, 1, 2, 1);
-    gtk_widget_set_valign(cards, GTK_ALIGN_START);
-    gtk_widget_set_vexpand(cards, FALSE);
-    gtk_box_append(GTK_BOX(p), cards);
 
-    // що всередині знімка
-    GtkWidget* info = hbox(8);
-    gtk_box_set_homogeneous(GTK_BOX(info), TRUE);
-    auto count_dir = [](const std::string& d) { int n = 0; if (GDir* g = g_dir_open(d.c_str(), 0, nullptr)) { while (g_dir_read_name(g)) n++; g_dir_close(g); } return n; };
-    auto kv = [&](const char* k, const std::string& v) {
-        GtkWidget* b = vbox(2); gtk_widget_add_css_class(b, "opt-row");
-        gtk_box_append(GTK_BOX(b), label(k, "small")); gtk_box_append(GTK_BOX(b), label(v, "opt-title"));
-        gtk_box_append(GTK_BOX(info), b);
-    };
-    kv("КОНФІГИ", std::to_string(count_dir(g_dir + "/configs")));
-    kv("ШПАЛЕРИ", std::to_string(count_dir(g_dir + "/wallpapers")));
-    kv("ПАКЕТИ", std::to_string(npk));
-    kv("ПАНЕЛІ SYSui", "11 модулів");
-    gtk_box_append(GTK_BOX(p), info);
+    gtk_box_append(GTK_BOX(p), label("Що зробити?", "h1"));
+    GtkWidget* hint = label(installed ? "mgOS уже встановлено на цьому комп'ютері. Зазвичай потрібно «Оновити»; «Відновити» — якщо щось зламалось."
+                                      : "mgOS на цьому комп'ютері не знайдено. Для нової системи обери «Встановити» — все налаштується саме.", "dimtxt");
+    gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
+    gtk_box_append(GTK_BOX(p), hint);
+
+    GtkWidget* list = vbox(10);
+    gtk_widget_set_margin_top(list, 4);
+    gtk_box_append(GTK_BOX(list), mode_card("󰏔", "Встановити", "Повна Megumin OS: пакети, панелі, тема, шпалери — усе як у знімку.",
+        "≈ 30–90 хв", Mode::Install, !installed, "Для чистого Arch Linux"));
+    gtk_box_append(GTK_BOX(list), mode_card("󰚰", "Оновити", "Оновить застарілі пакети mgOS і доставить відсутні. Твої налаштування не чіпає.",
+        std::to_string(npk) + " пакетів", Mode::Update, installed, "Для встановленої mgOS"));
+    gtk_box_append(GTK_BOX(list), mode_card("󰁯", "Відновити", "Поверне конфіги, панелі, тему й служби до стану знімка. Корисно, коли щось зламалось.",
+        snap.empty() ? "зі знімка" : "знімок від\n" + snap, Mode::Restore, false, "Для встановленої mgOS"));
+    gtk_box_append(GTK_BOX(list), mode_card("󰓙", "Перевірити", "Показує, що зламано або відрізняється від знімка. Нічого не змінює — безпечно.",
+        "≈ 2 с", Mode::Check, false, "Будь-коли"));
+    gtk_box_append(GTK_BOX(p), list);
+
+    GtkWidget* extra = label("ДОДАТКОВО", "small");
+    gtk_widget_set_margin_top(extra, 6);
+    gtk_box_append(GTK_BOX(p), extra);
+    gtk_box_append(GTK_BOX(p), mode_card("󰂄", "Встановити kioskOS",
+        "Окрема тиха сесія для довгої роботи від батареї: без анімацій і шпалер, економний Firefox. Ставиться поруч із mgOS.",
+        ksnap.empty() ? "знімка немає" : "≈ 10–25 хв\nзнімок від\n" + ksnap, Mode::Kiosk, false, "Незалежно від mgOS"));
+
     gtk_box_append(GTK_BOX(p), [] { GtkWidget* s = vbox(0); gtk_widget_set_vexpand(s, TRUE); return s; }());
 
     GtkWidget* foot = hbox(8);
-    gtk_box_append(GTK_BOX(foot), label("󰋼  Прогрес зберігається після кожного кроку — можна зупинитись і продовжити навіть після перезавантаження.", "small"));
+    gtk_box_append(GTK_BOX(foot), label("󰋼  Перед змінами створюється точка відкату, а прогрес зберігається після кожного кроку — можна зупинитись і продовжити навіть після перезавантаження.", "small"));
     gtk_box_append(GTK_BOX(p), foot);
     return p;
 }
@@ -2006,7 +2019,7 @@ static void activate(GtkApplication* app, gpointer) {
 
     g_win = gtk_application_window_new(app);
     gtk_widget_add_css_class(g_win, "mgos");
-    gtk_window_set_title(GTK_WINDOW(g_win), "Megumin OS 6.5 — Інсталятор");
+    gtk_window_set_title(GTK_WINDOW(g_win), "Megumin OS 6.6 — Інсталятор");
     gtk_window_set_default_size(GTK_WINDOW(g_win), 760, 780);
     gtk_window_set_decorated(GTK_WINDOW(g_win), FALSE);
     g_signal_connect(g_win, "close-request", G_CALLBACK(on_close), nullptr);
@@ -2036,7 +2049,7 @@ static void activate(GtkApplication* app, gpointer) {
     gtk_widget_set_margin_start(tbox, 22); gtk_widget_set_margin_bottom(tbox, 10);
     GtkWidget* tr = hbox(0);
     gtk_box_append(GTK_BOX(tr), label("Megumin OS", "title"));
-    GtkWidget* badge = label("6.5", "badge", 0.5); gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
+    GtkWidget* badge = label("6.6", "badge", 0.5); gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(tr), badge);
     gtk_box_append(GTK_BOX(tbox), tr);
     g_subtitle = label("", "subtitle");
