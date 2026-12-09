@@ -1,3 +1,4 @@
+firefox|firefox|/usr/lib/firefox/firefox
 megumin-settings|preferences-system|sh
 org.gnome.nautilus|org.gnome.nautilus|nautilus
 ai.storyteller.photocraft|ai.storyteller.photocraft|"/home/doki/Downloads/photocraft-0.7.0-linux-x86_64.AppImage"
@@ -10,5 +11,3 @@ org.gnome.diskutility|org.gnome.DiskUtility|gnome-disks
 steam|steam|steam
 steam_app_1682970|/home/doki/.local/share/icons/hicolor/256x256/apps/steam_icon_1682970.png|steam -applaunch 1682970
 mgos-zram-setup|kitty|mgos-zram-setup
-thunar|thunar|thunar
-mgos-recovery|kitty|mgos-recovery
