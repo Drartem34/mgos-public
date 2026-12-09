@@ -1,19 +1,19 @@
 #!/bin/sh
 [ "${TERM:-none}" = "linux" ] && \
-    printf '%b' '\e]P0292633
-                 \e]P1D2719F
-                 \e]P23C8ED3
-                 \e]P3A98DA4
-                 \e]P4E2A4A8
-                 \e]P5F4C9B2
-                 \e]P6B196CD
-                 \e]P7c9c8cc
-                 \e]P86e6981
-                 \e]P9D2719F
-                 \e]PA3C8ED3
-                 \e]PBA98DA4
-                 \e]PCE2A4A8
-                 \e]PDF4C9B2
-                 \e]PEB196CD
-                 \e]PFc9c8cc
+    printf '%b' '\e]P00a0a19
+                 \e]P1847C90
+                 \e]P27C8293
+                 \e]P39894A6
+                 \e]P4B4B4CF
+                 \e]P5BEC3DC
+                 \e]P6CBD3EB
+                 \e]P7c1c1c5
+                 \e]P859596e
+                 \e]P9847C90
+                 \e]PA7C8293
+                 \e]PB9894A6
+                 \e]PCB4B4CF
+                 \e]PDBEC3DC
+                 \e]PECBD3EB
+                 \e]PFc1c1c5
                  \ec'

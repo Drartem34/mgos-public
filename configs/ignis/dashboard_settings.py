@@ -1,4 +1,4 @@
-"""Налаштування → Дашборд: перемикач і керування віджетами дашборда робочого столу 1 (SYSui/dashboard).
+"""Налаштування → Дашборд: перемикач і керування віджетами дашборда робочого столу 1 (SYSui/bin/dashboard).
 
 Конфіг — ~/.config/megumin-os/dashboard.json; після кожної зміни дашборд перечитує його (SIGUSR1).
 Класи інтерфейсу (SettingRow, MeguminSwitch, ...) передає settings.py — щоб не імпортувати його вдруге.
@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, 
                              QMenu, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 CFG = Path.home() / ".config" / "megumin-os" / "dashboard.json"
-BIN = Path.home() / ".config" / "SYSui" / "dashboard"
+BIN = Path.home() / ".config" / "SYSui" / "bin" / "dashboard"
 
 COMMON = [("title", "str", "Заголовок (порожньо — типовий)"), ("show_title", "bool", "Показувати заголовок")]
 # тип: (назва, опис, поля); поле: (ключ, вид, підпис[, мін, макс])

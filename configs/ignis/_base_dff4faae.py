@@ -566,7 +566,7 @@ CURSOR_PACKS = [
 ]
 
 
-# Значення за замовчуванням для налаштувань панелей (ті самі, що в SYSui/sysui_common.h)
+# Значення за замовчуванням для налаштувань панелей (ті самі, що в SYSui/src/sysui_common.h)
 PANEL_DEFAULTS = {
     "accent_mode": "wal", "accent_color": "#9929CF", "animations": True,
     "topbar_style": "bubbles", "topbar_opacity": 80, "topbar_border": True, "topbar_lang": "flag",
@@ -580,7 +580,7 @@ PANEL_DEFAULTS = {
     "topbar_power": True, "panel_font": "SF Pro Display", "pixel_style": "waves", "eco_fs_blur": True,
 }
 
-# Стилі піксельних шапок (SYSui/pixel_waves.h: about, блок годинника)
+# Стилі піксельних шапок (SYSui/src/pixel_waves.h: about, блок годинника)
 # Піксельні шпалери: ті самі стилі + «Чорна діра» (лінзує курсор і вікна; для маленьких шапок віджетів не годиться)
 PIXEL_STYLES_WP = None  # заповнюється нижче
 PIXEL_STYLES = [("waves", "Хвилі"), ("aurora", "Аврора"), ("horizon", "Захід сонця"), ("virus", "Вірус"), ("eq", "Еквалайзер"), ("rain", "Піксельний дощ"), ("life", "Гра «Життя»"),
@@ -597,7 +597,7 @@ TP_DEFAULTS = {
     "tp_speed": 62, "tp_accel": "adaptive", "tp_tap": True, "tp_secondary": "fingers", "tp_tap_drag": True,
     "tp_drag_lock": False, "tp_dwt": False, "tp_middle": False, "tp_natural": False, "tp_scroll": 80,
     "tp_swipe_invert": False, "tp_swipe_dist": 300, "tp_swipe_new": True, "tp_swipe_forever": True,
-    # Три пальці вниз: minimize — вікно в док з анімацією, що йде за пальцями (SYSui/dock_genie.h) | runner | off
+    # Три пальці вниз: minimize — вікно в док з анімацією, що йде за пальцями (SYSui/src/dock_genie.h) | runner | off
     "tp_swipe_down": "minimize", "tp_min_dist": 300, "genie_squash": True, "genie_grow": True, "genie_speed": 100, "genie_anim": True, "tp_swipe_up": "fullscreen", "tp_tap3": "runner", "dock_stash_cards": True,
     "kb_delay": 250, "kb_rate": 35,
     # Миша (усі звичайні миші): значення = старий input-блок hyprland.conf (flat, 0.3)
@@ -1138,13 +1138,13 @@ class TouchpadBackend:
             # «3 пальці вниз» з touchpad.conf (сховати Runner) знімаємо: жест читає док і сам веде анімацію.
             # unset лише якщо жест реально існує (touchpad.conf підключено в mgos-auto.conf) — інакше Hyprland
             # лається «Can't remove a non-existent gesture».
-            s += ["# Три пальці вниз: " + ("вікно в док (SYSui/dock_genie.h)" if self.g("tp_swipe_down") == "minimize" else "вимкнено")]
+            s += ["# Три пальці вниз: " + ("вікно в док (SYSui/src/dock_genie.h)" if self.g("tp_swipe_down") == "minimize" else "вимкнено")]
             if _tp_gesture_defined():
                 s.append("gesture = 3, down, unset")
         sock = Path.home() / ".config/SYSui/runner.sock"
         up = self.g("tp_swipe_up")
-        s += ["# Три пальці вгору: " + {"fullscreen": "вікно на повний екран, коротко вниз — назад (SYSui/dock_genie.h)",
-                                        "maximize": "розгорнути вікно, коротко вниз — назад (SYSui/dock_genie.h)",
+        s += ["# Три пальці вгору: " + {"fullscreen": "вікно на повний екран, коротко вниз — назад (SYSui/src/dock_genie.h)",
+                                        "maximize": "розгорнути вікно, коротко вниз — назад (SYSui/src/dock_genie.h)",
                                         "runner": "Runner", "off": "вимкнено"}.get(up, up),
               ]
         # «up» у touchpad.conf не визначено — знімати нічого (unset неіснуючого жесту = помилка конфігу)
@@ -4023,7 +4023,7 @@ class MeguminSettings(QWidget):
         return page
 
     # --- Піксельні шпалери ---
-    PIXEL_BIN = Path.home() / ".config/SYSui/pixel_wallpaper"
+    PIXEL_BIN = Path.home() / ".config/SYSui/bin/pixel_wallpaper"
 
     def create_pixelwp_page(self):
         page, lay = self.page_base("pixelwp")
@@ -4802,7 +4802,7 @@ class MeguminSettings(QWidget):
         lay.addWidget(self.create_card([
             SettingRow("", "", "Не ховати док для", "Док лишається, якщо ці застосунки активні",
                        DockWhitelistEditor(self.settings.get("dock_whitelist", ""), self.save_setting)),
-            SettingRow("", "", "Перезапустити док", "Застосувати налаштування", on_click=lambda: self.launch_app("bash ~/.config/SYSui/restart_dock.sh")),
+            SettingRow("", "", "Перезапустити док", "Застосувати налаштування", on_click=lambda: self.launch_app("bash ~/.config/SYSui/scripts/restart_dock.sh")),
         ]))
         # наведення на рядок → прев'ю показує, на що він впливає
         modes = {"Розмір іконок": "size", "Збільшення": "magnify", "Сила збільшення": "magnify", "Прозорість фону": "bg",
@@ -4982,7 +4982,7 @@ class MeguminSettings(QWidget):
         self.section(lay, "Оболонка")
         lay.addWidget(self.create_card([
             SettingRow("", "", "Перезапустити Ignis", "Підняти оболонку після збою", on_click=lambda: self.launch_app("ignis quit; sleep 0.6; hyprctl dispatch exec 'ignis init'")),
-            SettingRow("", "", "Перезапустити модулі SYSui", "Топбар, док, Control Center та OSD", on_click=lambda: self.launch_app("bash ~/.config/SYSui/restart_all.sh")),
+            SettingRow("", "", "Перезапустити модулі SYSui", "Топбар, док, Control Center та OSD", on_click=lambda: self.launch_app("bash ~/.config/SYSui/scripts/restart_all.sh")),
         ]))
         self.section(lay, "Відновлення")
         lay.addWidget(self.create_card([
@@ -5115,7 +5115,7 @@ class MeguminSettings(QWidget):
         page, lay = self.page_base("developer")
         self.hero(lay, "developer", "Інструменти для перевірки: привітання першого входу, OSD, звуки. Нічого не змінюють у системі, "
                                     "крім налаштувань, які ви самі виберете в привітанні.")
-        W = str(Path.home() / ".config/SYSui/welcome")
+        W = str(Path.home() / ".config/SYSui/bin/welcome")
         S = Path.home() / ".config/SYSui"
         def run(*cmd):
             return lambda: subprocess.Popen(list(cmd), start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -5237,7 +5237,7 @@ class MeguminSettings(QWidget):
             SettingRow("", "", "Детальніше", "Навантаження, температури, оновлення", LinkButton("Відкрити", lambda: self.launch_app(
                 f"echo show | socat - UNIX-CLIENT:{Path.home()}/.config/SYSui/about.sock"))),
             SettingRow("", "", "Привітання mgOS", "Показати знову екран першого входу (Esc — закрити)",
-                       LinkButton("Показати", lambda: subprocess.Popen([str(Path.home() / ".config/SYSui/welcome"), "--preview"],
+                       LinkButton("Показати", lambda: subprocess.Popen([str(Path.home() / ".config/SYSui/bin/welcome"), "--preview"],
                                                                        start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))),
             SettingRow("", "", "Скопіювати звіт", "Усе з цієї сторінки — для підтримки чи форуму", LinkButton("Скопіювати", lambda: QApplication.clipboard().setText(
                 "\n".join([title] + [f"{k}: {v}" for k, v in info + sw_rows if v])))),

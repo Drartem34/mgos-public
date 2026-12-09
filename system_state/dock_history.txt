@@ -1,6 +1,7 @@
-zenity|zenity|zenity
-firefox|firefox|/usr/lib/firefox/firefox
+megumin-settings|preferences-system|sh
 org.gnome.nautilus|org.gnome.nautilus|nautilus
+ai.storyteller.photocraft|ai.storyteller.photocraft|"/home/doki/Downloads/photocraft-0.7.0-linux-x86_64.AppImage"
+zenity|zenity|zenity
 mpv|mpv|mpv
 claude-chat|kitty|claude-chat
 hyprland-donate-screen|application-x-executable|hyprland-donate-screen

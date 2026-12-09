@@ -39,8 +39,8 @@ if skipped build; then warn "пропущено"; else
     if [ -z "$FL" ]; then warn "немає pkg-config gtk4/gtk4-layer-shell — збірку пропущено"; else
         pids=(); names=()
         for src in dock topbar runner wallpapers cc clipboard_osd osd_hub powermenu_osd controller_addon about_osd pixel_wallpaper welcome genie_osd cards_osd dashboard; do
-            f=configs/SYSui/$src.cpp; [ -f "$f" ] || continue
-            ( g++ -std=c++17 -fsyntax-only -w -I configs/SYSui $FL "$f" >"$TMP/b_$src.log" 2>&1 ) & pids+=($!); names+=("$src")
+            f=configs/SYSui/src/$src.cpp; [ -f "$f" ] || continue
+            ( g++ -std=c++17 -fsyntax-only -w -I configs/SYSui/src $FL "$f" >"$TMP/b_$src.log" 2>&1 ) & pids+=($!); names+=("$src")
         done
         for i in "${!pids[@]}"; do
             if wait "${pids[$i]}"; then ok "${names[$i]}"; else bad "${names[$i]}: $(grep -m1 -E 'error' "$TMP/b_${names[$i]}.log")"; fi
@@ -53,8 +53,8 @@ echo "== 3. піксельні стилі × 2 теми"
 if skipped poster; then warn "пропущено"; else
     PW=$TMP/pixel_wallpaper
     FL=$(pkg-config --cflags --libs gtk4 gtk4-layer-shell-0 gio-unix-2.0 2>/dev/null)
-    if [ -z "$FL" ] || [ ! -f configs/SYSui/pixel_wallpaper.cpp ]; then warn "немає залежностей для pixel_wallpaper — пропущено"
-    elif ! g++ -std=c++17 -O1 -w -I configs/SYSui configs/SYSui/pixel_wallpaper.cpp -o "$PW" $FL 2>"$TMP/pw.log"; then
+    if [ -z "$FL" ] || [ ! -f configs/SYSui/src/pixel_wallpaper.cpp ]; then warn "немає залежностей для pixel_wallpaper — пропущено"
+    elif ! g++ -std=c++17 -O1 -w -I configs/SYSui/src configs/SYSui/src/pixel_wallpaper.cpp -o "$PW" $FL 2>"$TMP/pw.log"; then
         bad "pixel_wallpaper не збирається: $(grep -m1 error "$TMP/pw.log")"
     else
         mapfile -t STYLES < <(python3 -I - configs/ignis/settings.py <<'PY'

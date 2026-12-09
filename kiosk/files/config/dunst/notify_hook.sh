@@ -54,10 +54,16 @@ CLEAN_BODY=$(printf '%s' "$BODY" | sed -e 's/<[^>]*>//g' | tr '\n' ' ' | sed -e 
 # повідомлення про помилку (іконка dialog-error або слова в тексті) — звук попередження, навіть якщо терміновість звичайна
 is_err=0
 if [[ "${ICON,,}" == *error* ]] || printf '%s %s' "$SUMMARY" "$BODY" | grep -qiE 'помилк|збій|не вдал|error|failed|failure|не вдалося'; then is_err=1; fi
+# Mg Share: кілька файлів підряд — звук лише один раз (серія в межах 6 с)
+if [ "${APPNAME}" = "Mg Share" ]; then
+    st="${XDG_RUNTIME_DIR:-/tmp}/mgshare-sound-ts"; nowt=$(date +%s)
+    last=$(cat "$st" 2>/dev/null || echo 0); echo "$nowt" > "$st"
+    [ $((nowt - last)) -lt 6 ] && NOSOUND=1
+fi
 case "${5^^}" in   # $5 — терміновість від dunst
     CRITICAL) "$HOME/.local/bin/mgos-sound" dialog-warning & ;;
     LOW) ;;
-    *) if [ "$is_err" = 1 ]; then "$HOME/.local/bin/mgos-sound" dialog-warning & else "$HOME/.local/bin/mgos-sound" message-new-instant & fi ;;
+    *) if [ -n "$NOSOUND" ]; then :; elif [ "$is_err" = 1 ]; then "$HOME/.local/bin/mgos-sound" dialog-warning & else "$HOME/.local/bin/mgos-sound" message-new-instant & fi ;;
 esac
 
 echo "show" | socat - UNIX-CLIENT:"$HOME/.config/SYSui/notify.sock"

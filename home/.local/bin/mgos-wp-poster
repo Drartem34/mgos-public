@@ -28,7 +28,7 @@ if [[ $p == pixel:* ]]; then
         read -r W H < <(hyprctl monitors -j 2>/dev/null | jq -r 'max_by(.width*.height) | "\(.width) \(.height)"' 2>/dev/null) || true
         [ -n "$W" ] && [ -n "$H" ] || { W=1920; H=1080; }
     fi
-    "$HOME/.config/SYSui/pixel_wallpaper" --poster "$PX" "${W}x${H}" && printf '%s' "$p" > "$SRC_MARK" && printf '%s\n' "$PX"
+    "$HOME/.config/SYSui/bin/pixel_wallpaper" --poster "$PX" "${W}x${H}" && printf '%s' "$p" > "$SRC_MARK" && printf '%s\n' "$PX"
     exit 0
 fi
 # Динамічні шпалери (тека з morning/day/evening/night.*): файл під поточну годину

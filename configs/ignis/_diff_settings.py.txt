@@ -6,7 +6,7 @@
 +from PyQt6.QtCore import (Qt, QEvent, QProcess,QPropertyAnimation, QVariantAnimation, QEasingCurve, QRect, QRectF, QPoint, QPointF,
                            QSize, QTimer, QAbstractListModel, QModelIndex, QRunnable, QThreadPool, pyqtSignal, QObject, QUrl)
 @@ -600,3 +600,3 @@
-     # Три пальці вниз: minimize — вікно в док з анімацією, що йде за пальцями (SYSui/dock_genie.h) | runner | off
+     # Три пальці вниз: minimize — вікно в док з анімацією, що йде за пальцями (SYSui/src/dock_genie.h) | runner | off
 -    "tp_swipe_down": "minimize", "tp_min_dist": 300, "genie_squash": True, "genie_grow": True, "genie_speed": 100, "genie_anim": True, "tp_swipe_up": "fullscreen", "tp_tap3": "runner", "dock_stash_cards": True,
 +    "tp_swipe_down": "minimize", "tp_min_dist": 300, "genie_squash": True, "genie_grow": True, "launch_splash": True, "genie_speed": 100, "genie_anim": True, "tp_swipe_up": "fullscreen", "tp_tap3": "middle", "dock_stash_cards": True,
      "kb_delay": 250, "kb_rate": 35,
@@ -618,11 +618,11 @@
 -            # «3 пальці вниз» з touchpad.conf (сховати Runner) знімаємо: жест читає док і сам веде анімацію.
 -            # unset лише якщо жест реально існує (touchpad.conf підключено в mgos-auto.conf) — інакше Hyprland
 -            # лається «Can't remove a non-existent gesture».
--            s += ["# Три пальці вниз: " + ("вікно в док (SYSui/dock_genie.h)" if self.g("tp_swipe_down") == "minimize" else "вимкнено")]
+-            s += ["# Три пальці вниз: " + ("вікно в док (SYSui/src/dock_genie.h)" if self.g("tp_swipe_down") == "minimize" else "вимкнено")]
 -            if _tp_gesture_defined():
 -                s.append("gesture = 3, down, unset")
 +            # «3 пальці вниз» з touchpad.conf (сховати Runner) знімаємо: жест читає док і сам веде анімацію
-+            s += ["# Три пальці вниз: " + ("вікно в док (SYSui/dock_genie.h)" if self.g("tp_swipe_down") == "minimize" else "вимкнено"),
++            s += ["# Три пальці вниз: " + ("вікно в док (SYSui/src/dock_genie.h)" if self.g("tp_swipe_down") == "minimize" else "вимкнено"),
 +                  "gesture = 3, down, unset"]
          sock = Path.home() / ".config/SYSui/runner.sock"
 @@ -1148,4 +1526,3 @@
@@ -1024,7 +1024,7 @@
 @@ -3481,4 +4213,7 @@
                  subprocess.Popen(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{value}%"], stdout=DEVNULL, stderr=DEVNULL)
 +            elif key == "wp_video_fps":   # нова частота — перезапустити відео-шпалери (копія зробиться у фоні)
-+                QTimer.singleShot(300, lambda: subprocess.Popen([str(Path.home() / ".config/SYSui/wallpaper_restore.sh")],
++                QTimer.singleShot(300, lambda: subprocess.Popen([str(Path.home() / ".config/SYSui/scripts/wallpaper_restore.sh")],
 +                                                                 start_new_session=True, stdout=DEVNULL, stderr=DEVNULL))
              elif key == "screen_brightness":
 -                subprocess.Popen(["brightnessctl", "-q", "set", f"{max(1, value)}%"], stdout=DEVNULL, stderr=DEVNULL)
@@ -1640,7 +1640,7 @@
          lay.addWidget(self.create_card([
 -            SettingRow("", "", "Перезапустити Ignis", "Підняти оболонку після збою", on_click=lambda: self.launch_app("ignis quit; sleep 0.6; hyprctl dispatch exec 'ignis init'")),
 +            SettingRow("", "", "Перезапустити Ignis", "Alt+Tab (перемикач вікон)", on_click=lambda: self.launch_app("ignis quit; sleep 0.6; hyprctl dispatch exec 'env GSK_RENDERER=cairo ignis init'")),
-             SettingRow("", "", "Перезапустити модулі SYSui", "Топбар, док, Control Center та OSD", on_click=lambda: self.launch_app("bash ~/.config/SYSui/restart_all.sh")),
+             SettingRow("", "", "Перезапустити модулі SYSui", "Топбар, док, Control Center та OSD", on_click=lambda: self.launch_app("bash ~/.config/SYSui/scripts/restart_all.sh")),
 @@ -4994,2 +6189,23 @@
          return page
 +

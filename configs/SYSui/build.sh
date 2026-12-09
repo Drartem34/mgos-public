@@ -1,5 +1,5 @@
 #!/bin/bash
-# Збирає всі модулі SYSui. Використання: ./build.sh [модуль...]   (без аргументів — усі)
+# Збирає всі модулі SYSui. Теки: src/ (код), bin/ (бінарники), scripts/ (скрипти), data/ (дані), *.sock — у корені. Використання: ./build.sh [модуль...]   (без аргументів — усі)
 # Після збірки: ./build.sh --restart  — перезапускає зібрані модулі.
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
@@ -13,9 +13,9 @@ for a in "$@"; do [ "$a" = "--restart" ] && RESTART=1 || ARGS+=("$a"); done
 # mgos-pageout (C, без GTK) — «стискання» схованих програм у zram; ставить mgos-zram setup з cap_sys_nice
 PO=0; NEW=()
 for a in "${ARGS[@]}"; do [ "$a" = pageout ] && PO=1 || NEW+=("$a"); done
-if [ ${#ARGS[@]} -eq 0 ] || [ $PO -eq 1 ]; then gcc -O2 -s -Wall mgos_pageout.c -o mgos-pageout && echo "✓ mgos-pageout"; fi
+if [ ${#ARGS[@]} -eq 0 ] || [ $PO -eq 1 ]; then gcc -O2 -s -Wall src/mgos_pageout.c -o bin/mgos-pageout && echo "✓ mgos-pageout"; fi
 # mgos-hidbat (C) — заряд Magic Mouse / Keyboard по Bluetooth для topbar; ставить інсталятор з cap_dac_override
-if [ ${#ARGS[@]} -eq 0 ] || [ $PO -eq 1 ]; then gcc -O2 -s -Wall mgos_hidbat.c -o mgos-hidbat && echo "✓ mgos-hidbat"; fi
+if [ ${#ARGS[@]} -eq 0 ] || [ $PO -eq 1 ]; then gcc -O2 -s -Wall src/mgos_hidbat.c -o bin/mgos-hidbat && echo "✓ mgos-hidbat"; fi
 [ $PO -eq 1 ] && [ ${#NEW[@]} -eq 0 ] && exit 0
 ARGS=("${NEW[@]}")
 [ ${#ARGS[@]} -eq 0 ] && ARGS=("${!MAP[@]}")
@@ -25,11 +25,11 @@ for src in "${ARGS[@]}"; do
     out=${MAP[$src]}; [ -z "$out" ] && { echo "невідомий модуль: $src"; exit 1; }
     OPT=-O2; { [ "$src" = pixel_wallpaper ] || [ "$src" = welcome ]; } && OPT="-O3 -ffast-math"   # шпалери рахують десятки тисяч пікселів щокадру
     X=""; [ "$src" = dock ] && X="$(pkg-config --cflags --libs libinput libudev)"   # жест 3 пальці вниз (dock_genie.h)
-    ( g++ -std=c++17 $OPT -s "$src.cpp" -o "$out.new" $FLAGS $X && echo "✓ $out" ) & pids+=($!)
+    ( g++ -std=c++17 $OPT -s "src/$src.cpp" -o "bin/$out.new" $FLAGS $X && echo "✓ $out" ) & pids+=($!)
 done
 fail=0; for p in "${pids[@]}"; do wait $p || fail=1; done
-[ $fail -ne 0 ] && { echo "✗ збірка впала, старі бінарники не чіпаю"; rm -f *.new; exit 1; }
-for src in "${ARGS[@]}"; do out=${MAP[$src]}; mv -f "$out.new" "$out"; done
+[ $fail -ne 0 ] && { echo "✗ збірка впала, старі бінарники не чіпаю"; rm -f bin/*.new; exit 1; }
+for src in "${ARGS[@]}"; do out=${MAP[$src]}; mv -f "bin/$out.new" "bin/$out"; done
 if [ $RESTART -eq 1 ]; then
     # попереджаємо сторож Control Center, що це плановий перезапуск, а не збій
     for src in "${ARGS[@]}"; do echo "expect|${MAP[$src]}" | socat - UNIX-CLIENT:"$PWD/cc.sock" 2>/dev/null || true; done
@@ -41,7 +41,7 @@ if [ $RESTART -eq 1 ]; then
         [ "$out" = genie_osd ] && continue   # помічник «джина» запускає док сам, на час жесту
         [ "$out" = cards_osd ] && continue   # шар карток простору запускає док сам
         [ "$out" = pixel_wallpaper ] && ! grep -q '^pixel:' ~/.cache/ignis/last_wallpaper.txt 2>/dev/null && continue
-        [ "$out" != wallpapers ] && { sleep 0.3; hyprctl dispatch exec "$PWD/$out" >/dev/null; }
+        [ "$out" != wallpapers ] && { sleep 0.3; hyprctl dispatch exec "$PWD/bin/$out" >/dev/null; }
     done
     echo "перезапущено"
 fi

@@ -1,6 +1,0 @@
-[Unit]
-Description=Mg Share (kiosk), запускається сокетом, виходить при простої
-
-[Service]
-Environment=MGOS_KIOSK=1
-ExecStart=%h/.local/bin/mgos-share daemon

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# mgos-accent — акцент mgOS зі шпалер (той самий алгоритм, що sysui::smart_wal_accent у SYSui/sysui_common.h).
+# mgos-accent — акцент mgOS зі шпалер (той самий алгоритм, що sysui::smart_wal_accent у SYSui/src/sysui_common.h).
 # pywal --color5 часто «чужий» колір (сірий/іншої гами), тож беремо колір із домінантної групи відтінків
 # color1..6: найнасиченіший, середньої яскравості; яскравість затискаємо в 0.45..0.66.
 # Виклик: mgos-accent            → #rrggbb (з ~/.cache/wal/colors.css)

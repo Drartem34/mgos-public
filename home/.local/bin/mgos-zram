@@ -62,7 +62,7 @@ EOF2
     fi
     echo "== mgos-pageout (стискання схованих програм)"
     SRC=""
-    for c in "$(dirname "$(readlink -f "$0")")/mgos-pageout" "${U_HOME:-/nonexistent}/.config/SYSui/mgos-pageout"; do
+    for c in "$(dirname "$(readlink -f "$0")")/mgos-pageout" "${U_HOME:-/nonexistent}/.config/SYSui/bin/mgos-pageout"; do
         [ -f "$c" ] && [ ! -L "$c" ] && { SRC=$c; break; }
     done
     if [ -n "$SRC" ]; then

@@ -10,7 +10,7 @@ CACHE=$HOME/.cache/kioskOS/outage.cache
 STATE=${XDG_RUNTIME_DIR:-/tmp}/kpow.state
 KPOW=$HOME/.config/hyprland/kioskOS/osd/kpow
 GREEN='#3ddc84'; GRAY='#8a8a8a'; RED='#ff453a'
-dot() { echo "{\"text\":\"<span foreground='$1'>●</span>$2\",\"tooltip\":\"$3\",\"class\":\"$4\"}"; }
+dot() { echo "{\"text\":\"<span foreground='$1'></span>$2\",\"tooltip\":\"$3\",\"class\":\"$4\"}"; }
 show() { [ -x "$KPOW" ] && setsid -f "$KPOW" "$@" >/dev/null 2>&1 </dev/null; }
 fmt() { printf '%(%H:%M)T' "$1"; }
 printf -v now '%(%s)T' -1

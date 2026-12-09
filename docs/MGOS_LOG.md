@@ -246,3 +246,9 @@
 - `kpow got` — плашка зверху лише з анімованою галочкою (коло малюється, потім галочка, ~2.8 с, без тексту). Не демон.
 - `mgos-share daemon` у kiosk запускається **socket activation** (`mgos-share-kiosk.socket/.service`, tcp+udp 47811, `exec-once` стартує лише сокет): процесу нема, поки телефон не постукає; виходить після 90 с простою; без 30-с таймера. При прийомі (MGOS_KIOSK) — kpow got, без dunst (він блимав на 1 мс).
 - ✅ збірка, скріншоти кадрів галочки, TCP-активація сокета; 🟡 справжній прийом файлу з телефона й вихід по простою не дочекався/не перевірено повністю.
+
+### 2026-12-09 — Порядок у SYSui: теки src/ bin/ scripts/ data/ [Claude]
+- `~/.config/SYSui` було купою з 69 файлів. Тепер: `src/` (*.cpp *.c *.h, `mgosd/`), `bin/` (бінарники), `scripts/` (restart_*.sh, wallpaper*.sh, toplevel_*.py), `data/` (runner_usage.txt, style.css), `tests/`; у корені лише `build.sh` і `*.sock` (сокети лишились — на них посилаються dunst-хук і kiosk).
+- Адаптовано: build.sh (src→bin), скрипти (DIR на рівень вище), шляхи у sysui_common.h/dock/genie/welcome/runner/wp_ribbon/pixel_wallpaper, hypr/ignis/.local/bin, install.sh, gui/steps.sh, gui/build.sh, arch-installer/build.sh, tests/selftest.sh, MGOS_MAP, AGENTS.md. Видалено `.dockshot47.png`. Бекап: scratchpad `sysui-backup.tgz`.
+- ✅ повна збірка всіх модулів, `--poster`, selftest OK. 🟡 SYSui наживо не перезапускав (зараз kiosk-сесія); у mgOS-сесії перший запуск з нових шляхів не бачив; `tests/ui_shots.sh` не запускав; старі згадки шляхів у MGOS_LOG.md історичні, не правив.
+- Донесення (друга перевірка): пропущені шляхи знайдено й виправлено — `cc.cpp` (сторож модулів шукав процеси в корені SYSui → тепер `SYSui/bin/`), `welcome.cpp` (запуск topbar/dock), `ignis/settings.py` (restart_all.sh), `dashboard_settings.py` (бінарник dashboard). Перезібрано cc_osd і welcome. 🟡 наживо в mgOS-сесії не перевірено.

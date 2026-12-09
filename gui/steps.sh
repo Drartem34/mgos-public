@@ -673,9 +673,9 @@ step_files() {
 # тримають їх у пам'яті. Без перезапуску Super+W/I/O (сокети) мертві до restart_all.sh.
 _sysui_restart() {
     command -v hyprctl &>/dev/null && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || return 0
-    [ -x ~/.config/SYSui/restart_all.sh ] || return 0
+    [ -x ~/.config/SYSui/scripts/restart_all.sh ] || return 0
     msg "Перезапуск панелей SYSui (відновлення сокетів)"
-    bash ~/.config/SYSui/restart_all.sh >/dev/null 2>&1 || true
+    bash ~/.config/SYSui/scripts/restart_all.sh >/dev/null 2>&1 || true
     return 0
 }
 
@@ -825,9 +825,9 @@ step_configs() {
     [ $rc = 0 ] || { echo "Конфіги встановлено не всі — див. вище. Старі — у точці відкату: $CACHE"; return 1; }
     echo "Старі конфіги збережено в точці відкату: $CACHE"
     if [ -d ~/.config/SYSui ]; then
-        chmod +x ~/.config/SYSui/*_osd ~/.config/SYSui/dock ~/.config/SYSui/topbar ~/.config/SYSui/wallpapers \
-                 ~/.config/SYSui/controller_addon ~/.config/SYSui/dashboard ~/.config/SYSui/pixel_wallpaper \
-                 ~/.config/SYSui/welcome ~/.config/SYSui/mgos-* ~/.config/SYSui/*.sh 2>/dev/null || true
+        chmod +x ~/.config/SYSui/*_osd ~/.config/SYSui/bin/dock ~/.config/SYSui/bin/topbar ~/.config/SYSui/bin/wallpapers \
+                 ~/.config/SYSui/bin/controller_addon ~/.config/SYSui/bin/dashboard ~/.config/SYSui/bin/pixel_wallpaper \
+                 ~/.config/SYSui/bin/welcome ~/.config/SYSui/mgos-* ~/.config/SYSui/*.sh 2>/dev/null || true
     fi
     [ -f ~/.config/megumin-os/sync_sddm.sh ] && chmod +x ~/.config/megumin-os/sync_sddm.sh
     _sysui_restart
@@ -1092,11 +1092,11 @@ step_services() {
     fi
     # заряд Magic Mouse / Keyboard по Bluetooth: ядро питає не той тип звіту і показує 0 % — topbar питає через
     # помічник mgos-hidbat (cap_dac_override; лише звіт заряду 0x90 пристроїв Apple, сирий HID нікому не відкриває)
-    [ -x ~/.config/SYSui/mgos-hidbat ] || bash ~/.config/SYSui/build.sh pageout >/dev/null 2>&1 || true
-    if [ -x ~/.config/SYSui/mgos-hidbat ]; then
+    [ -x ~/.config/SYSui/bin/mgos-hidbat ] || bash ~/.config/SYSui/build.sh pageout >/dev/null 2>&1 || true
+    if [ -x ~/.config/SYSui/bin/mgos-hidbat ]; then
         msg "заряд Magic Mouse / Keyboard"
         bk /usr/local/bin/mgos-hidbat
-        { sudo install -m 755 ~/.config/SYSui/mgos-hidbat /usr/local/bin/mgos-hidbat && sudo setcap cap_dac_override=ep /usr/local/bin/mgos-hidbat; } \
+        { sudo install -m 755 ~/.config/SYSui/bin/mgos-hidbat /usr/local/bin/mgos-hidbat && sudo setcap cap_dac_override=ep /usr/local/bin/mgos-hidbat; } \
             || echo "mgos-hidbat не встановився — заряд Magic Mouse по Bluetooth у топбарі буде недоступний"
     fi
     _mgos_sessions_menu
@@ -1440,7 +1440,7 @@ step_check() {
     if [ -d ~/.config/SYSui ]; then
         local bad=() down=()
         for x in "${SYSUI_BINS[@]}" "${SYSUI_BINS_X[@]}"; do
-            { [ -x ~/.config/SYSui/$x ] && ! ldd ~/.config/SYSui/$x 2>/dev/null | grep -q 'not found'; } || bad+=("$x")
+            { [ -x ~/.config/SYSui/bin/$x ] && ! ldd ~/.config/SYSui/bin/$x 2>/dev/null | grep -q 'not found'; } || bad+=("$x")
             [ "$x" = wallpapers ] && continue
             [[ " ${SYSUI_BINS_X[*]} " == *" $x "* ]] && continue
             pgrep -x "$x" >/dev/null || down+=("$x")
@@ -1581,7 +1581,7 @@ step_verify() {
     if [ -d ~/.config/SYSui ]; then
         local b
         for b in "${SYSUI_BINS[@]}" "${SYSUI_BINS_X[@]}"; do
-            chk "SYSui/$b" bash -c "[ -x ~/.config/SYSui/$b ] && ! ldd ~/.config/SYSui/$b | grep -q 'not found'"
+            chk "SYSui/$b" bash -c "[ -x ~/.config/SYSui/bin/$b ] && ! ldd ~/.config/SYSui/bin/$b | grep -q 'not found'"
         done
     fi
     [ -f ~/.config/hypr/hyprland.conf ] && [ "$SRC_HOME" != "$HOME" ] && chk "hyprland.conf (шляхи)" bash -c "! grep -q '$SRC_HOME/' ~/.config/hypr/hyprland.conf"

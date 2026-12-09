@@ -11,7 +11,7 @@
 window#waybar {
     background-color: #000000;
     color: #ffffff;
-    border-bottom: 1px solid #141414;
+    border-bottom: 1px solid #000000;
 }
 
 /* Робочі столи: білі круглі крапки та активна пігулка */

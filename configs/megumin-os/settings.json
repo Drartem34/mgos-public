@@ -95,5 +95,6 @@
     "wp_pixel_color": "",
     "wp_pixel_fps": 10,
     "wp_pixel_style": "abyss",
-    "wp_pixel_theme": "auto"
+    "wp_pixel_theme": "auto",
+    "osd_beta": true
 }

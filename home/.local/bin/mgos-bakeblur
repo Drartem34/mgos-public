@@ -70,7 +70,7 @@ MONS=$(hyprctl monitors 2>/dev/null | awk '
 # ---- джерело ----
 WPSRC=""; WPM=0
 case "$LAST" in
-  pixel:*) WPSRC="$LAST"; PX="$HOME/.config/SYSui/pixel_wallpaper"; WPM=$(stat -c %Y "$PX" 2>/dev/null);;
+  pixel:*) WPSRC="$LAST"; PX="$HOME/.config/SYSui/bin/pixel_wallpaper"; WPM=$(stat -c %Y "$PX" 2>/dev/null);;
   *) WPSRC="$LAST"; WPM=$(stat -c %Y "$LAST" 2>/dev/null || echo 0);;
 esac
 STAMP="$WPSRC|$WPM|$(stat -c %Y "$SET" 2>/dev/null)|$(stat -c %Y "$HOME/.cache/wal/colors.css" 2>/dev/null)|$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)|$SIZE $PASSES $CONTRAST $VIB $BRI|$MONS"
@@ -91,7 +91,7 @@ while read -r n w h; do
   [ -n "$n" ] || continue
   SRC="$TMP/src_$n.png"
   case "$WPSRC" in
-    pixel:*) "$HOME/.config/SYSui/pixel_wallpaper" --poster "$SRC" "${w}x${h}" >/dev/null 2>&1 || continue;;
+    pixel:*) "$HOME/.config/SYSui/bin/pixel_wallpaper" --poster "$SRC" "${w}x${h}" >/dev/null 2>&1 || continue;;
     *.mp4|*.mkv|*.webm|*.gif|*.mov) ffmpeg -v error -y -i "$WPSRC" -frames:v 1 "$SRC" </dev/null || continue;;
     *) [ -f "$WPSRC" ] || continue; cp "$WPSRC" "$SRC" 2>/dev/null || continue;;
   esac

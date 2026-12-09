@@ -171,7 +171,7 @@
 +                subprocess.Popen([str(Path.home() / ".local/bin/mgos-brightness"), "night", "on" if value else "off"], start_new_session=True, stdout=DEVNULL, stderr=DEVNULL)
 ### insert base 3467-3466 pub 4214-4216
 +            elif key == "wp_video_fps":   # нова частота — перезапустити відео-шпалери (копія зробиться у фоні)
-+                QTimer.singleShot(300, lambda: subprocess.Popen([str(Path.home() / ".config/SYSui/wallpaper_restore.sh")],
++                QTimer.singleShot(300, lambda: subprocess.Popen([str(Path.home() / ".config/SYSui/scripts/wallpaper_restore.sh")],
 +                                                                 start_new_session=True, stdout=DEVNULL, stderr=DEVNULL))
 ### replace base 3468-3468 pub 4218-4218
 -                subprocess.Popen(["brightnessctl", "-q", "set", f"{max(1, value)}%"], stdout=DEVNULL, stderr=DEVNULL)

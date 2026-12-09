@@ -305,7 +305,7 @@ def setup(app_instance):
     app_instance.add_action(action)
 
     # --- ВІДНОВЛЕННЯ ПРИ ЗАПУСКУ ---
-    # Самі шпалери при вході піднімає ~/.config/SYSui/wallpaper_restore.sh (один бекенд, без
+    # Самі шпалери при вході піднімає ~/.config/SYSui/scripts/wallpaper_restore.sh (один бекенд, без
     # мерехтіння). Тут лише запам'ятовуємо динамічну теку, щоб таймер міняв кадр протягом дня.
     def restore():
         global current_dynamic_folder

@@ -571,7 +571,7 @@ CURSOR_PACKS = [
 ]
 
 
-# Значення за замовчуванням для налаштувань панелей (ті самі, що в SYSui/sysui_common.h)
+# Значення за замовчуванням для налаштувань панелей (ті самі, що в SYSui/src/sysui_common.h)
 PANEL_DEFAULTS = {
     "accent_mode": "wal", "accent_color": "#9929CF", "animations": True,
     "topbar_style": "bubbles", "topbar_opacity": 80, "topbar_border": True, "topbar_lang": "flag",
@@ -579,13 +579,13 @@ PANEL_DEFAULTS = {
     "dock_icon_size": 38, "dock_magnify": True, "dock_magnify_pct": 160, "dock_reserve": False, "dock_minimize_drag": True, "dock_stash_layout": "grid",
     "cc_opacity": 78, "watchdog": True, "sys_popups": True,
     "dock_files": True, "dock_files_source": "both", "dock_files_count": 4, "dock_files_days": 3,
-    "dock_q_stash": False, "dock_stash_zram": True, "dock_recent": True, "dock_fx3d": True, "dock_sysmon": True, "dock_recent_count": 15, "osd_position": "bottom", "notify_position": "bottom",
+    "dock_q_stash": False, "dock_stash_zram": True, "dock_recent": True, "dock_fx3d": True, "dock_sysmon": True, "dock_recent_count": 15, "osd_position": "bottom", "notify_position": "bottom", "osd_beta": False,
     "sddm_theme": "pixel", "sddm_bg_mode": "wallpaper", "sddm_pixel_size": 6, "sddm_dim": 25, "sddm_blur": False,
     "sddm_clock_style": "wave", "sddm_clock24": True, "sddm_seconds": True, "sddm_pixel_avatar": False,
     "topbar_power": True, "panel_font": "SF Pro Display", "pixel_style": "waves", "eco_fs_blur": True,
 }
 
-# Стилі піксельних шапок (SYSui/pixel_waves.h: about, блок годинника)
+# Стилі піксельних шапок (SYSui/src/pixel_waves.h: about, блок годинника)
 # Піксельні шпалери: ті самі стилі + «Чорна діра» (лінзує курсор і вікна; для маленьких шапок віджетів не годиться)
 PIXEL_STYLES_WP = None  # заповнюється нижче
 PIXEL_STYLES = [("waves", "Хвилі"), ("aurora", "Аврора"), ("horizon", "Захід сонця"), ("virus", "Вірус"), ("eq", "Еквалайзер"), ("rain", "Піксельний дощ"), ("life", "Гра «Життя»"),
@@ -602,7 +602,7 @@ TP_DEFAULTS = {
     "tp_speed": 62, "tp_accel": "adaptive", "tp_noaccel": False, "tp_tap": True, "tp_secondary": "fingers", "tp_tap_drag": True,
     "tp_drag_lock": False, "tp_dwt": False, "tp_middle": False, "tp_natural": False, "tp_scroll": 80,
     "tp_swipe_invert": False, "tp_swipe_dist": 300, "tp_swipe_new": True, "tp_swipe_forever": True,
-    # Три пальці вниз: minimize — вікно в док з анімацією, що йде за пальцями (SYSui/dock_genie.h) | runner | off
+    # Три пальці вниз: minimize — вікно в док з анімацією, що йде за пальцями (SYSui/src/dock_genie.h) | runner | off
     "tp_swipe_down": "minimize", "tp_min_dist": 300, "genie_squash": True, "genie_grow": True, "genie_speed": 100, "genie_anim": True, "tp_swipe_up": "fullscreen", "tp_tap3": "runner", "tp_tap3_force": 0, "dock_stash_cards": True,
     "kb_delay": 250, "kb_rate": 35,
     # Миша (усі звичайні миші): значення = старий input-блок hyprland.conf (flat, 0.3)
@@ -1221,13 +1221,13 @@ class TouchpadBackend:
             # «3 пальці вниз» з touchpad.conf (сховати Runner) знімаємо: жест читає док і сам веде анімацію.
             # unset лише якщо жест реально існує (touchpad.conf підключено в mgos-auto.conf) — інакше Hyprland
             # лається «Can't remove a non-existent gesture».
-            s += ["# Три пальці вниз: " + ("вікно в док (SYSui/dock_genie.h)" if self.g("tp_swipe_down") == "minimize" else "вимкнено")]
+            s += ["# Три пальці вниз: " + ("вікно в док (SYSui/src/dock_genie.h)" if self.g("tp_swipe_down") == "minimize" else "вимкнено")]
             if _tp_gesture_defined():
                 s.append("gesture = 3, down, unset")
         sock = Path.home() / ".config/SYSui/runner.sock"
         up = self.g("tp_swipe_up")
-        s += ["# Три пальці вгору: " + {"fullscreen": "вікно на повний екран, коротко вниз — назад (SYSui/dock_genie.h)",
-                                        "maximize": "розгорнути вікно, коротко вниз — назад (SYSui/dock_genie.h)",
+        s += ["# Три пальці вгору: " + {"fullscreen": "вікно на повний екран, коротко вниз — назад (SYSui/src/dock_genie.h)",
+                                        "maximize": "розгорнути вікно, коротко вниз — назад (SYSui/src/dock_genie.h)",
                                         "runner": "Runner", "off": "вимкнено"}.get(up, up),
               ]
         # «up» у touchpad.conf не визначено — знімати нічого (unset неіснуючого жесту = помилка конфігу)
@@ -3729,12 +3729,14 @@ PAGES = [
     ("appearance", "Вигляд", G["palette"], "#5e5ce6", 1),
     ("wallpapers", "Шпалери", G["image"], "#32ade6", 1),
     ("pixelwp", "Піксельні шпалери", "\U000F0D74", "#bf5af2", 1),
+    ("asciiwp", "Символи", "\U000F0A6B", "#30d158", 1),
     ("login", "Екран входу", "\U000F033E", "#5856d6", 1),
     ("look", "Іконки і курсор", "\U000F01BF", "#bf5af2", 1),
     ("dock", "Док", G["dock"], "#1c1c1e", 1),
     ("panels", "Панелі та віджети", G["panels"], "#ff9f0a", 1),
     ("dashboard", "Дашборд", "\U000F056E", "#34c759", 1),
     ("osd", "OSD і сповіщення", "\U000F0E1E", "#30b0c7", 1),
+    ("kiosk", "Kiosk", "\U000F0379", "#ff9f0a", 4),
     ("display", "Екран", G["monitor"], "#0a84ff", 2),
     ("sound", "Звук", G["sound"], "#ff375f", 2),
     ("sounds", "Системні звуки", G["bell"], "#ff2d55", 2),
@@ -4209,8 +4211,8 @@ class MeguminSettings(QWidget):
         rl.addWidget(self.toolbar)
 
         self.pages = FadeStackedWidget()
-        builders = dict(wifi=self.create_wifi_page, bluetooth=self.create_bluetooth_page, appearance=self.create_appearance_page,
-                        wallpapers=self.create_wallpapers_page, pixelwp=self.create_pixelwp_page, display=self.create_display_page, sound=self.create_audio_page,
+        builders = dict(kiosk=self.create_kiosk_page, wifi=self.create_wifi_page, bluetooth=self.create_bluetooth_page, appearance=self.create_appearance_page,
+                        wallpapers=self.create_wallpapers_page, pixelwp=self.create_pixelwp_page, asciiwp=self.create_asciiwp_page, display=self.create_display_page, sound=self.create_audio_page,
                         trackpad=self.create_trackpad_page, mouse=self.create_mouse_page, magicmouse=self.create_magicmouse_page, magickb=self.create_magickb_page, look=self.create_look_page, keyboard=self.create_keyboard_page, dock=self.create_dock_page, panels=self.create_panels_page,
                         power=self.create_power_page, system=self.create_system_page,
                         sounds=self.create_sounds_page, login=self.create_login_page, about=self.create_about_page, games=self.create_games_page, help=self.create_help_page, osd=self.create_osd_page,
@@ -4614,7 +4616,7 @@ class MeguminSettings(QWidget):
         return page
 
     # --- Піксельні шпалери ---
-    PIXEL_BIN = Path.home() / ".config/SYSui/pixel_wallpaper"
+    PIXEL_BIN = Path.home() / ".config/SYSui/bin/pixel_wallpaper"
 
     def create_pixelwp_page(self):
         page, lay = self.page_base("pixelwp")
@@ -4655,6 +4657,55 @@ class MeguminSettings(QWidget):
         self.pixel_sig.ready.connect(lambda sid, path: sid in self.pixel_cards and self.pixel_cards[sid].set_image(path))
         self.render_pixel_previews()
         return page
+
+    # --- Символьні (ASCII) шпалери ---
+    ASCII_DIR = Path.home() / ".local/share/mgos/ascii_walls"
+    ASCII_GEN = Path.home() / ".local/share/mgos/recovery/scripts/ascii_wall.py"
+    ASCII_WALLS = [("yae-miko", "Yae Miko · сакура", "yae-miko-sakura-cherry-blossoms-genshin-impact-moewalls-com.mp4")]
+
+    def ascii_theme(self):
+        return "dark" if self.settings.get("dark_theme", True) else "light"
+
+    def create_asciiwp_page(self):
+        page, lay = self.page_base("asciiwp")
+        self.hero(lay, "asciiwp", "Анімовані символи з відеошпалер: колір кадру, моно-шрифт. Відео готове заздалегідь "
+                                  "і грає тим самим mpvpaper, що й відео-шпалери (без окремих процесів). Тема — за темою системи.")
+        self.section(lay, "Шпалери")
+        grid_w = QWidget(); grid = QGridLayout(grid_w); grid.setContentsMargins(0, 0, 0, 0); grid.setSpacing(12)
+        th = self.ascii_theme()
+        cur = self.read_current_wallpaper()
+        self.ascii_cards = {}
+        for i, (sid, name, src) in enumerate(self.ASCII_WALLS):
+            card = PixelPreviewCard(sid, name, self.apply_ascii_wallpaper)
+            card.active = cur == str(self.ASCII_DIR / f"{sid}_{th}.mp4")
+            png = self.ASCII_DIR / f"{sid}_{th}.png"
+            if png.exists(): card.set_image(str(png))
+            self.ascii_cards[sid] = card
+            grid.addWidget(card, 0, i)
+        lay.addWidget(grid_w)
+        self.page_words[self._building] += ["символи", "ascii", "асці"]
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "Перегенерувати", "Заново зібрати відео з відеошпалерів (хвилини роботи CPU, лише коли натиснете)",
+                       on_click=self.ascii_regen),
+        ]))
+        return page
+
+    def apply_ascii_wallpaper(self, sid):
+        mp4 = self.ASCII_DIR / f"{sid}_{self.ascii_theme()}.mp4"
+        if not mp4.exists():
+            self.ascii_regen(); return
+        for k, c in self.ascii_cards.items():
+            c.active = k == sid; c.update()
+        self.current_wallpaper = str(mp4)
+        threading.Thread(target=self.apply_actual_wallpaper, args=(str(mp4),), daemon=True).start()
+
+    def ascii_regen(self):
+        def work():
+            for sid, _n, src in self.ASCII_WALLS:
+                subprocess.run(["nice", "-n", "19", "python3", str(self.ASCII_GEN),
+                                str(Path.home() / "Pictures/wallpapers" / src), "--name", sid],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        threading.Thread(target=work, daemon=True).start()
 
     def pixel_theme_now(self):
         th = self.settings.get("wp_pixel_theme", "auto")
@@ -5526,7 +5577,7 @@ class MeguminSettings(QWidget):
         lay.addWidget(self.create_card([
             SettingRow("", "", "Не ховати док для", "Док лишається, якщо ці застосунки активні",
                        DockWhitelistEditor(self.settings.get("dock_whitelist", ""), self.save_setting)),
-            SettingRow("", "", "Перезапустити док", "Застосувати налаштування", on_click=lambda: self.launch_app("bash ~/.config/SYSui/restart_dock.sh")),
+            SettingRow("", "", "Перезапустити док", "Застосувати налаштування", on_click=lambda: self.launch_app("bash ~/.config/SYSui/scripts/restart_dock.sh")),
         ]))
         # наведення на рядок → прев'ю показує, на що він впливає
         modes = {"Розмір іконок": "size", "Збільшення": "magnify", "Сила збільшення": "magnify", "Прозорість фону": "bg",
@@ -5553,6 +5604,16 @@ class MeguminSettings(QWidget):
             SettingRow("", "", "Розташування", "Гучність, яскравість, підсвітка клавіатури, музика",
                        self.seg("osd_position", opts, seg_width=78), preview=P, preview_mode="osd"),
         ]))
+        self.section(lay, "Бета")
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "Нове OSD (Beta)",
+                       "Чорна плашка зверху поверх панелі, як у kiosk (пружне розкриття) — для гучності, яскравості й підсвітки клавіатури. "
+                       "Старі плашки цих трьох типів тоді не показуються; розташування вище на неї не діє",
+                       self.sw("osd_beta", False)),
+            SettingRow("", "", "Показати гучність", "", on_click=lambda: subprocess.Popen(["bash", "-c", "echo show | socat - UNIX-CONNECT:$HOME/.config/SYSui/volume.sock"])),
+            SettingRow("", "", "Показати яскравість", "", on_click=lambda: subprocess.Popen(["bash", "-c", "echo show | socat - UNIX-CONNECT:$HOME/.config/SYSui/brightness.sock"])),
+            SettingRow("", "", "Показати підсвітку клавіатури", "", on_click=lambda: subprocess.Popen(["bash", "-c", "echo kbd | socat - UNIX-CONNECT:$HOME/.config/SYSui/brightness.sock"])),
+        ]))
         self.section(lay, "Сповіщення")
         lay.addWidget(self.create_card([
             SettingRow("", "", "Розташування", "Окремо від плашок OSD — щоб вони не накладались",
@@ -5567,15 +5628,6 @@ class MeguminSettings(QWidget):
             SettingRow("", "", "Показати плашку гучності", "",
                        on_click=lambda: subprocess.Popen(["bash", "-c", "echo show | socat - UNIX-CONNECT:$HOME/.config/SYSui/volume.sock"]),
                        preview=P, preview_mode="osd"),
-        ]))
-        self.section(lay, "Світло (kiosk)")
-        lay.addWidget(self.create_card([
-            SettingRow("", "", "Група відключень", "Черга за графіком Yasno, напр. 3.1 — kiosk покаже плашку перед відключенням і коли світло зникне / повернеться",
-                       control=self._outage_field("GROUP", "3.1", 90)),
-            SettingRow("", "", "Регіон (id)", "25 — Київ; інші — у API Yasno", control=self._outage_field("REGION", "25", 70)),
-            SettingRow("", "", "Оператор (id)", "902 — ДТЕК Київські електромережі", control=self._outage_field("DSO", "902", 70)),
-            SettingRow("", "", "Показати тестову плашку", "",
-                       on_click=lambda: subprocess.Popen([str(Path.home() / ".config/hyprland/kioskOS/osd/kpow"), "test"])),
         ]))
         return page
 
@@ -5600,6 +5652,86 @@ class MeguminSettings(QWidget):
             except OSError: pass
         e.editingFinished.connect(done)
         return e
+
+    # --- Kiosk ---
+    def _kiosk_waybar_switch(self, module):
+        """Перемикач модуля в modules-right панелі waybar kiosk (діє після перезапуску kiosk)."""
+        import re
+        cfg = Path.home() / ".config" / "waybar" / "kiosk.jsonc"
+        def has():
+            try:
+                m = re.search(r'"modules-right"\s*:\s*\[([^\]]*)\]', cfg.read_text())
+                return bool(m) and ('"%s"' % module) in m.group(1)
+            except OSError:
+                return False
+        def set_(_k, on):
+            try:
+                t = cfg.read_text()
+                m = re.search(r'("modules-right"\s*:\s*\[)([^\]]*)(\])', t)
+                if not m: return
+                items = [x.strip() for x in m.group(2).split(",") if x.strip()]
+                q = '"%s"' % module
+                if on and q not in items:
+                    items.insert(0 if module == "hyprland/language" else min(1, len(items)), q)
+                elif not on:
+                    items = [x for x in items if x != q]
+                else:
+                    return
+                cfg.write_text(t[:m.start(2)] + ", ".join(items) + t[m.end(2):])
+            except OSError:
+                pass
+        return MeguminSwitch("kiosk_wb_" + module, has(), set_)
+
+    def _kiosk_emergency_switch(self):
+        f = Path.home() / ".config" / "kioskOS" / "outage_emergency"
+        def set_(_k, on):
+            try:
+                if on:
+                    f.parent.mkdir(parents=True, exist_ok=True); f.touch()
+                else:
+                    f.unlink()
+            except OSError:
+                pass
+        return MeguminSwitch("kiosk_emergency", f.exists(), set_)
+
+    def create_kiosk_page(self):
+        page, lay = self.page_base("kiosk")
+        self.hero(lay, "kiosk", "Налаштування режиму kiosk: індикатори на панелі, плашки гучності й світла, графік відключень. Зміни панелі діють після перезапуску kiosk.")
+        home = Path.home()
+        osd = home / ".config/hyprland/kioskOS/osd"
+        self.section(lay, "Індикатори на панелі")
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "Розкладка мови", "us/ua на панелі kiosk, клік — перемкнути",
+                       control=self._kiosk_waybar_switch("hyprland/language")),
+            SettingRow("", "", "Індикатор світла", "● світло є / нема / екстрене і відлік до відключення",
+                       control=self._kiosk_waybar_switch("custom/outage")),
+        ]))
+        self.section(lay, "Світло")
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "Група відключень", "Черга за графіком Yasno, напр. 3.1 — kiosk покаже плашку перед відключенням і коли світло зникне / повернеться",
+                       control=self._outage_field("GROUP", "3.1", 90)),
+            SettingRow("", "", "Регіон (id)", "25 — Київ; інші — у API Yasno", control=self._outage_field("REGION", "25", 70)),
+            SettingRow("", "", "Оператор (id)", "902 — ДТЕК Київські електромережі", control=self._outage_field("DSO", "902", 70)),
+            SettingRow("", "", "Екстрене відключення", "Позначка для індикатора й плашки (файл outage_emergency); вимкніть, коли світло є",
+                       control=self._kiosk_emergency_switch()),
+            SettingRow("", "", "Показати тестову плашку світла", "", on_click=lambda: subprocess.Popen([str(osd / "kpow"), "test"])),
+            SettingRow("", "", "Показати плашку екстреного відключення", "", on_click=lambda: subprocess.Popen([str(osd / "kpow"), "emerg"])),
+            SettingRow("", "", "Графік відключень (запасний)", "Відкрити ~/.config/kioskOS/outages.conf — ручний графік, якщо Yasno недоступний",
+                       on_click=lambda: subprocess.Popen(["xdg-open", str(home / ".config/kioskOS/outages.conf")])),
+        ]))
+        self.section(lay, "Шпалери «Символи»")
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "Готові файли для kiosk", "Статичні кадри (без фонових процесів): ~/.local/share/mgos/ascii_walls/*_kiosk_*.png — kiosk їх лише відкриває, нічого не запускає",
+                       on_click=lambda: subprocess.Popen(["xdg-open", str(Path.home() / ".local/share/mgos/ascii_walls")])),
+        ]))
+        self.section(lay, "Плашки kosd")
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "Тест: гучність", "Плашка гучності kiosk (гучність повертається на місце)",
+                       on_click=lambda: subprocess.Popen(["bash", "-c", '"$1" vol up; sleep 1.3; "$1" vol down', "_", str(osd / "kosd")])),
+            SettingRow("", "", "Тест: яскравість", "Плашка яскравості kiosk (яскравість повертається на місце)",
+                       on_click=lambda: subprocess.Popen(["bash", "-c", '"$1" bri up; sleep 1.3; "$1" bri down', "_", str(osd / "kosd")])),
+        ]))
+        return page
 
     # --- Панелі та віджети ---
     def create_panels_page(self):
@@ -5756,7 +5888,7 @@ class MeguminSettings(QWidget):
         self.section(lay, "Оболонка")
         lay.addWidget(self.create_card([
             SettingRow("", "", "Перезапустити Ignis", "Підняти оболонку після збою", on_click=lambda: self.launch_app("ignis quit; sleep 0.6; hyprctl dispatch exec 'ignis init'")),
-            SettingRow("", "", "Перезапустити модулі SYSui", "Топбар, док, Control Center та OSD", on_click=lambda: self.launch_app("bash ~/.config/SYSui/restart_all.sh")),
+            SettingRow("", "", "Перезапустити модулі SYSui", "Топбар, док, Control Center та OSD", on_click=lambda: self.launch_app("bash ~/.config/SYSui/scripts/restart_all.sh")),
         ]))
         self.section(lay, "Відновлення")
         lay.addWidget(self.create_card([
@@ -5894,7 +6026,7 @@ class MeguminSettings(QWidget):
         page, lay = self.page_base("developer")
         self.hero(lay, "developer", "Інструменти для перевірки: привітання першого входу, OSD, звуки. Нічого не змінюють у системі, "
                                     "крім налаштувань, які ви самі виберете в привітанні.")
-        W = str(Path.home() / ".config/SYSui/welcome")
+        W = str(Path.home() / ".config/SYSui/bin/welcome")
         S = Path.home() / ".config/SYSui"
         def run(*cmd):
             return lambda: subprocess.Popen(list(cmd), start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -5918,7 +6050,7 @@ class MeguminSettings(QWidget):
             SettingRow("", "", "Тестове сповіщення", "", LinkButton("Надіслати", run("notify-send", "-a", "mgOS", "Тестове сповіщення", "Так виглядає плашка повідомлення"))),
             SettingRow("", "", "Звук входу", "", LinkButton("Програти", run(str(Path.home() / ".local/bin/mgos-sound"), "desktop-login"))),
             SettingRow("", "", "Меню живлення", "Super + O", LinkButton("Показати", sh(f"echo show | socat - UNIX-CLIENT:{S}/powermenu.sock"))),
-            SettingRow("", "", "Перезапустити SYSui", "Док, топбар, OSD, Control Center", LinkButton("Перезапустити", run(str(S / "restart_all.sh")))),
+            SettingRow("", "", "Перезапустити SYSui", "Док, топбар, OSD, Control Center", LinkButton("Перезапустити", run(str(S / "scripts" / "restart_all.sh")))),
         ]))
         lay.addStretch()
         return page
@@ -6016,7 +6148,7 @@ class MeguminSettings(QWidget):
             SettingRow("", "", "Детальніше", "Навантаження, температури, оновлення", LinkButton("Відкрити", lambda: self.launch_app(
                 f"echo show | socat - UNIX-CLIENT:{Path.home()}/.config/SYSui/about.sock"))),
             SettingRow("", "", "Привітання mgOS", "Показати знову екран першого входу (Esc — закрити)",
-                       LinkButton("Показати", lambda: subprocess.Popen([str(Path.home() / ".config/SYSui/welcome"), "--preview"],
+                       LinkButton("Показати", lambda: subprocess.Popen([str(Path.home() / ".config/SYSui/bin/welcome"), "--preview"],
                                                                        start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))),
             SettingRow("", "", "Скопіювати звіт", "Усе з цієї сторінки — для підтримки чи форуму", LinkButton("Скопіювати", lambda: QApplication.clipboard().setText(
                 "\n".join([title] + [f"{k}: {v}" for k, v in info + sw_rows if v])))),

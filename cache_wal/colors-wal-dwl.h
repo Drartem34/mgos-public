@@ -4,7 +4,7 @@
                         ((hex >> 8) & 0xFF) / 255.0f, \
                         (hex & 0xFF) / 255.0f }
 
-static const float rootcolor[]             = COLOR(0x292633ff);
-static const float bordercolor[]           = COLOR(0x3C8ED3ff);
-static const float focuscolor[]            = COLOR(0xD2719Fff);
-static const float urgentcolor[]           = COLOR(0xA98DA4ff);
+static const float rootcolor[]             = COLOR(0x0a0a19ff);
+static const float bordercolor[]           = COLOR(0x7C8293ff);
+static const float focuscolor[]            = COLOR(0x847C90ff);
+static const float urgentcolor[]           = COLOR(0x9894A6ff);

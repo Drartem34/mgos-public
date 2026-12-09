@@ -810,13 +810,13 @@ if [ -f "$MGOS_SDDM_SYNC" ]; then
 fi
 # zram: стиснена пам'ять у RAM; сховані в доці програми стискаються туди
 if [ -x ~/.local/bin/mgos-zram ]; then
-    [ -x ~/.config/SYSui/mgos-pageout ] || bash ~/.config/SYSui/build.sh pageout >/dev/null 2>&1 || true
+    [ -x ~/.config/SYSui/bin/mgos-pageout ] || bash ~/.config/SYSui/build.sh pageout >/dev/null 2>&1 || true
     gum spin --spinner line --title "🗜 zram..." -- bash -c 'sudo ~/.local/bin/mgos-zram setup >/dev/null 2>&1' || true
 fi
-# заряд Magic Mouse / Keyboard по Bluetooth (topbar) — помічник з cap_dac_override, див. SYSui/mgos_hidbat.c
-[ -x ~/.config/SYSui/mgos-hidbat ] || bash ~/.config/SYSui/build.sh pageout >/dev/null 2>&1 || true
-if [ -x ~/.config/SYSui/mgos-hidbat ]; then
-    sudo install -m 755 ~/.config/SYSui/mgos-hidbat /usr/local/bin/mgos-hidbat && sudo setcap cap_dac_override=ep /usr/local/bin/mgos-hidbat || true
+# заряд Magic Mouse / Keyboard по Bluetooth (topbar) — помічник з cap_dac_override, див. SYSui/src/mgos_hidbat.c
+[ -x ~/.config/SYSui/bin/mgos-hidbat ] || bash ~/.config/SYSui/build.sh pageout >/dev/null 2>&1 || true
+if [ -x ~/.config/SYSui/bin/mgos-hidbat ]; then
+    sudo install -m 755 ~/.config/SYSui/bin/mgos-hidbat /usr/local/bin/mgos-hidbat && sudo setcap cap_dac_override=ep /usr/local/bin/mgos-hidbat || true
 fi
 
 bios_section "$(t sec_shell)"
@@ -855,7 +855,7 @@ vcheck "python3 + PyQt6" python3 -c "import PyQt6.QtWidgets"
 if [ -d ~/.config/SYSui ]; then
     for b in dock topbar cc_osd runner_osd wallpapers clipboard_osd osd_hub powermenu_osd about_osd; do
         # бінарник є, виконуваний і всі бібліотеки знаходяться
-        vcheck "SYSui/$b" bash -c "[ -x ~/.config/SYSui/$b ] && ! ldd ~/.config/SYSui/$b | grep -q 'not found'"
+        vcheck "SYSui/$b" bash -c "[ -x ~/.config/SYSui/bin/$b ] && ! ldd ~/.config/SYSui/bin/$b | grep -q 'not found'"
     done
 fi
 [ -f ~/.config/hypr/hyprland.conf ] && vcheck "hyprland.conf (шляхи)" bash -c "! grep -q '${SRC_HOME:-/home/doki}/' ~/.config/hypr/hyprland.conf || [ '${SRC_HOME:-/home/doki}' = '$HOME' ]"
