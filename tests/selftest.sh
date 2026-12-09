@@ -57,7 +57,7 @@ if skipped poster; then warn "пропущено"; else
     elif ! g++ -std=c++17 -O1 -w -I configs/SYSui/src configs/SYSui/src/pixel_wallpaper.cpp -o "$PW" $FL 2>"$TMP/pw.log"; then
         bad "pixel_wallpaper не збирається: $(grep -m1 error "$TMP/pw.log")"
     else
-        mapfile -t STYLES < <(python3 -I - configs/ignis/settings.py <<'PY'
+        mapfile -t STYLES < <(python3 -I - configs/ignis/mgset/styles.py <<'PY'
 import re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
 a = t.index("PIXEL_STYLES = [")
@@ -67,7 +67,7 @@ ids = re.findall(r'\(\s*"([a-z0-9_]+)"\s*,', t[a:b])
 print("\n".join(dict.fromkeys(ids)))
 PY
 )
-        [ "${#STYLES[@]}" -gt 0 ] || bad "не вдалося прочитати список стилів з configs/ignis/settings.py"
+        [ "${#STYLES[@]}" -gt 0 ] || bad "не вдалося прочитати список стилів з configs/ignis/mgset/styles.py"
         for s in "${STYLES[@]}"; do
             for th in dark light; do
                 out=$TMP/p_${s}_$th.png; rm -f "$out"

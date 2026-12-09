@@ -7,7 +7,7 @@
 | Що | Живий шлях | Примітки |
 |---|---|---|
 | Панелі SYSui (C++/GTK4) | `~/.config/SYSui/*.cpp` | збірка: `./build.sh <модуль> [--restart]`; модулі — мапа `MAP` у `build.sh` |
-| Налаштування (PyQt) | `~/.config/ignis/settings.py` | сторінки — `create_<id>_page`; список у `pages`/`dispatch` ~рядок 3317 |
+| Налаштування (PyQt) | `~/.config/ignis/settings.py` (запуск) + `ignis/mgset/*.py` | сторінки — `create_<id>_page` у `mgset/pages_*.py`; ядро/`initUI` — `mgset/core.py`; `PAGES` — `mgset/nav.py` |
 | Ignis (старі віджети) | `~/.config/ignis/*.py` | `wallpapers.py` — селектор шпалер Ignis |
 | Налаштування користувача | `~/.config/megumin-os/settings.json` (+ `defaults.json`) | у C++ — `sysui::settings_set/get` (`sysui_common.h`) |
 | Поточні шпалери | `~/.cache/ignis/last_wallpaper.txt` | файл/тека або `pixel:<style>` |
@@ -21,7 +21,7 @@
 - **Живі піксельні** (`pixel_wallpaper`): рендерер — `pixel_waves.h`, структура `pw::Waves`.
   Новий стиль = (1) id в `enum S_*` і в масиві `N[]` у `style_id()` (оновити кількість у циклі);
   (2) `<style>_prepare()` у `render()` і гілка `if (sid == S_X) { row[x] = ...; continue; }` у циклі пікселів;
-  (3) додати `("id", "Назва")` у `PIXEL_STYLES_WP` (settings.py; `PIXEL_STYLES` — це ще й стилі «шапок» панелей)
+  (3) додати `("id", "Назва")` у `PIXEL_STYLES_WP` (`ignis/mgset/styles.py`; `PIXEL_STYLES` — це ще й стилі «шапок» панелей)
   та в `OPTS[]` у `welcome.cpp`; (4) `./build.sh pixel_wallpaper welcome`.
   Прев'ю без зміни шпалер: `pixel_wallpaper --poster out.png 1920x1080 --style ID --color '#hex' --theme dark|light`.
   Прев'ю в Налаштуваннях кешуються в `~/.cache/megumin-os/pixel_previews` (після зміни стилю видалити кеш).

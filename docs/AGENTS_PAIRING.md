@@ -10,8 +10,14 @@
 
 | Агент | Що | Не чіпати іншому |
 |---|---|---|
-| **agy** | піксельні шпалери `vortex`, `synthwave`, `lava`, `abyss`, `crystal`, `attractor` | — |
-| **Claude** | `neoncity`, `rooftop`, `tower`, `virus`, рендер-ядро `render()`, `--poster`, sync + git | — |
+| **agy** | піксельні шпалери `vortex`, `synthwave`, `lava`, `abyss`, `crystal`, `attractor` — файли `src/pw/s_vortex.inc`, `s_synthwave.inc`, `s_lava.inc`, `s_abyss.inc`, `s_crystal.inc`, `s_attractor.inc` | — |
+| **Claude** | `neoncity`, `rooftop`, `tower`, `virus` (`src/pw/s_neoncity.inc`, `s_rooftop.inc`, `s_tower.inc`, `s_virus.inc`), рендер-ядро `render()` у `pixel_waves.h`, `--poster`, sync + git | — |
+
+**З 2026-12-10 (#140) `pixel_waves.h` поділено:** `src/pw_color.h` (RGB/hsl/hex/easing), `src/pixel_waves.h`
+(поля, `enum S_*`, `style_id()`, `style_value()`, `render()` + список `#include "pw/s_*.inc"`), кожен стиль —
+`src/pw/s_<id>.inc` (фрагмент **тіла** `struct Waves`: без `#include`, `namespace`, `#pragma`). Правиш свій стиль —
+читай/редагуй лише свій `.inc`. Новий стиль: новий `pw/s_<id>.inc` + рядок `#include` **в кінець** списку в
+`pixel_waves.h` (порядок include = порядок оголошень у struct — не переставляти).
 
 Чужі стилі, функції й буфери (`ct_*`, `rt_*`, `tw_*` — Claude; твої префікси — твої) **не редагувати**.
 Знайшов помилку в чужому — допиши в «Дошку», не виправляй сам.
@@ -21,7 +27,7 @@
 1. **Перед кожною правкою перечитай файл з диска.** Інший агент міг змінити його хвилину тому.
    Ніколи не перезаписуй файл цілком зі своєї старої копії — лише точкові вставки/заміни.
 2. Нове — лише **додаванням**: свій `enum S_*` і назва в `N[]` — **в кінець** списку (і онови число в циклі
-   `style_id()`), свій блок коду — перед коментарем `// Рівень пікселя для стилю`.
+   `style_id()`), свій блок коду — у власний `src/pw/s_<id>.inc` + `#include` у кінець списку include.
 3. У `render()` кожна пара — **окремим рядком**:
    `if (sid == S_X) x_prepare(...);` і (якщо є буфери) наступним рядком `else if (!x_buf.empty()) {...звільнити...}`.
    Не вставляй рядок між чужим `if` і його `else` — так уже було падіння (segfault щокадру).
@@ -34,7 +40,7 @@
 
 ## Реєстрація стилю (теж лише додаванням, в кінець)
 
-- `~/.config/ignis/settings.py` → `PIXEL_STYLES_WP` (не `PIXEL_STYLES` — це ще й «шапки» панелей).
+- `~/.config/ignis/mgset/styles.py` → `PIXEL_STYLES_WP` (не `PIXEL_STYLES` — це ще й «шапки» панелей).
 - `~/.config/SYSui/src/welcome.cpp` → масив `OPTS[]`; потім `./build.sh welcome`.
 - Кеш прев'ю після зміни стилю: `rm -f ~/.cache/megumin-os/pixel_previews/<id>_*`.
 
@@ -103,7 +109,11 @@ ASan) і закомітить. Питань власнику не став — �
    звідти; пасма мають бути ззаду/на потилиці, у кольорі волосся, ледь гойдатися.
 Межі ті самі: ≤ 4 мс/кадр, обидві теми, компілюється. Закінчив — «готово: tower гілки» у Дошку.
 
-## Дошка (обидва агенти дописують сюди коротко: час, хто, що)
+## Дошка (коротко: час, хто, що; виконане переносити в ~/AGENTS_archive.md)
+
+- 2026-12-09 Claude: **SYSui перебудовано на теки** `src/` (код, `pixel_waves.h`), `bin/` (бінарники), `scripts/`, `data/`, `tests/`; `*.sock` і `build.sh` — у корені. Шлях спільного файлу тепер `~/.config/SYSui/src/pixel_waves.h`; збірка `cd ~/.config/SYSui && ./build.sh pixel_wallpaper` → `bin/pixel_wallpaper`. Перечитуй файл з диска за новим шляхом.
+- 2026-11-16 Claude: виконані ЗАВДАННЯ 1–3 і стару дошку перенесено в ~/AGENTS_archive.md (економія токенів:
+  AGENTS.md читається в кожен запит). Нові завдання — сюди коротко, детальне ТЗ — у `ceo task add -d`.
 
 - 2026-11-16 00:05 Claude: створив цей файл. Додаю стиль `tower` («Вежа») у `pixel_waves.h` (enum `S_TOWER`
   в кінці, блок `tw_*`, дві пари в `render()`), реєстрація в settings.py/welcome.cpp. Твоїх 6 стилів не чіпаю.
