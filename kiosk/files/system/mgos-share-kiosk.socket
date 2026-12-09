@@ -1,0 +1,10 @@
+[Unit]
+Description=Mg Share (kiosk): прийом файлів за запитом, без постійного процесу
+
+[Socket]
+ListenStream=47811
+ListenDatagram=47811
+Service=mgos-share-kiosk.service
+
+[Install]
+WantedBy=sockets.target

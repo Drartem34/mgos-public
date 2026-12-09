@@ -23,6 +23,7 @@ import html, http.server, json, mimetypes, os, secrets, shutil, socket, subproce
 
 PORTS = range(47800, 47810)
 LINK_PORT = 47811        # служба Mg Share (tcp + udp)
+ACT = {"n": 0, "t": time.time()}   # n — активні з'єднання, t — остання активність (для виходу при socket activation)
 PHONE_PORT = 47812       # телефон слухає, лише поки відкритий застосунок
 IDLE = 15 * 60
 
@@ -518,7 +519,25 @@ def notify_link(dev_name, url, text, icon="mail-attachment"):
     threading.Thread(target=run, daemon=True).start()
 
 
+def signal_received(dev_name, name):
+    """Топбар стежить (inotify) за цим файлом і програє в бульбашці годинника галочку «Файл отримано»."""
+    try:
+        d = cache_dir(); os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, "share-received.tmp")
+        with open(tmp, "w") as fh:
+            fh.write(f"{name}\n{dev_name}\n")
+        os.replace(tmp, os.path.join(d, "share-received"))
+        kp = os.path.expanduser("~/.config/hyprland/kioskOS/osd/kpow")   # kiosk: плашка-галочка (не демон)
+        if os.path.exists(kp) and os.environ.get("MGOS_KIOSK"):
+            subprocess.Popen([kp, "got"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 def notify_received(dev_name, path, icon="folder-download"):
+    signal_received(dev_name, os.path.basename(path))
+    if os.environ.get("MGOS_KIOSK"):
+        return          # kiosk: лише галочка kpow, без dunst (він блимав)
     def run():
         try:
             r = subprocess.run(["notify-send", "-a", "Mg Share", "-i", icon, "-A", "open=Відкрити",
@@ -554,6 +573,15 @@ class Link:
 
         class H(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 120
+
+            def setup(self):
+                ACT["n"] += 1; ACT["t"] = time.time()
+                super().setup()
+
+            def finish(self):
+                try: super().finish()
+                finally: ACT["n"] -= 1; ACT["t"] = time.time()
 
             def log_message(self, *a):
                 pass
@@ -776,13 +804,15 @@ class Link:
             self.cv.notify_all()
 
     # ---------- UDP: пошук (телефон шле «hello» широкомовно — відповідаємо лише своїм) ----------
-    def udp_loop(self):
-        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        u.bind(("0.0.0.0", LINK_PORT))
+    def udp_loop(self, u=None):
+        if u is None:
+            u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            u.bind(("0.0.0.0", LINK_PORT))
         while True:
             try:
                 data, addr = u.recvfrom(2048)
+                ACT["t"] = time.time()
                 j = json.loads(data)
             except (OSError, ValueError):
                 continue
@@ -797,6 +827,7 @@ class Link:
             threading.Thread(target=self.ctl_one, args=(c,), daemon=True).start()
 
     def ctl_one(self, c):
+        ACT["t"] = time.time()
         f = c.makefile("rwb", buffering=0)
 
         def say(*a):
@@ -1026,12 +1057,32 @@ def daemon():
         for d in devs.values():
             d["seen"] = 0
         save_devices(devs)
-    http_srv = http.server.ThreadingHTTPServer(("0.0.0.0", LINK_PORT), link.handler())
+    tcp_s = udp_s = None
+    if os.environ.get("LISTEN_PID") == str(os.getpid()):    # socket activation (kiosk): сокети від systemd, вихід при простої
+        for fd in range(3, 3 + int(os.environ.get("LISTEN_FDS", "0"))):
+            sk = socket.socket(fileno=fd)
+            if sk.type == socket.SOCK_STREAM: tcp_s = sk
+            else: udp_s = sk
+    if tcp_s:
+        http_srv = http.server.ThreadingHTTPServer(("0.0.0.0", LINK_PORT), link.handler(), bind_and_activate=False)
+        http_srv.socket.close(); http_srv.socket = tcp_s
+    else:
+        http_srv = http.server.ThreadingHTTPServer(("0.0.0.0", LINK_PORT), link.handler())
     http_srv.daemon_threads = True
     threading.Thread(target=http_srv.serve_forever, daemon=True).start()
-    threading.Thread(target=link.udp_loop, daemon=True).start()
+    threading.Thread(target=link.udp_loop, args=(udp_s,), daemon=True).start()
+    if tcp_s:
+        def idle_exit():
+            while True:
+                time.sleep(10)
+                if ACT["n"] <= 0 and time.time() - ACT["t"] > 90:
+                    try: os.unlink(sp)
+                    except OSError: pass
+                    os._exit(0)
+        threading.Thread(target=idle_exit, daemon=True).start()
 
-    def tsv_tick():   # телефони з фоновим прийомом рідко кажуть «привіт» — тримаємо їх «онлайн» у топбарі
+    def tsv_tick():
+        if tcp_s: return   # kiosk: без періодичних пробуджень   # телефони з фоновим прийомом рідко кажуть «привіт» — тримаємо їх «онлайн» у топбарі
         while True:
             time.sleep(30)
             try:
@@ -1103,6 +1154,8 @@ def main():
         with open(os.path.join(d, "share-request"), "w") as fh:
             fh.write("\n".join(files) + "\n")
         return subprocess.run(["pkill", "-USR2", "-x", "topbar"]).returncode
+    if a[0] == "test-received":     # емуляція прийому файлу: анімація галочки в бульбашці годинника
+        signal_received(a[2] if len(a) > 2 else "Телефон", a[1] if len(a) > 1 else "photo.jpg"); return 0
     if a[0] == "check":
         print(check()); return 0
     if a[0] == "setup":

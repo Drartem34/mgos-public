@@ -212,10 +212,14 @@ static void ls_closed(void *d, struct zwlr_layer_surface_v1 *s) { (void)d; (void
 static const struct zwlr_layer_surface_v1_listener ls_l = { ls_conf, ls_closed };
 static void b_rel(void *d, struct wl_buffer *b) { (void)b; *(int *)d = 0; }
 static const struct wl_buffer_listener b_l = { b_rel };
+// кадри за vsync: наступний кадр малюємо лише після wl_surface_frame (без poll 14 мс)
+static int frame_ready = 1; static struct wl_callback *fcb;
+static void fr_done(void *d, struct wl_callback *cb, uint32_t t) { (void)d; (void)t; wl_callback_destroy(cb); if (fcb == cb) fcb = NULL; frame_ready = 1; }
+static const struct wl_callback_listener fr_l = { fr_done };
 
 static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
-static float ease(float t) { t = clampf(t, 0, 1); float u = 1 - t; return 1 - u * u * u; }
-static float spring(float t) { t = clampf(t, 0, 1); return t >= 1 ? 1 : 1 - expf(-7.0f * t) * cosf(9.5f * t); }   // пружина з легким переліотом
+static float ease(float t) { t = clampf(t, 0, 1); return t * t * t * (t * (6 * t - 15) + 10); }   // smootherstep
+static float spring(float t) { t = clampf(t, 0, 1); return t >= 1 ? 1 : 1 - expf(-8.0f * t) * cosf(8.5f * t); }   // пружина з легким переліотом
 
 static int abstract_addr(struct sockaddr_un *a) {
     memset(a, 0, sizeof *a); a->sun_family = AF_UNIX;
@@ -293,18 +297,22 @@ int main(int argc, char **argv) {
         (void)from_t;
 
         if (phase != 1) dirty = 1;                                  // анімація → перемалювати кадр
-        if (dirty) {                                               // нове значення → перемалювати
+        if (dirty && frame_ready) {                                // малюємо лише коли композитор готовий до кадру
             if (busy[cur]) cur ^= 1;
-            if (!busy[cur]) { draw(pix[cur], kk, pp, mm, vis); wl_surface_attach(surf, buf[cur], 0, 0); wl_surface_damage_buffer(surf, 0, 0, W, H); busy[cur] = 1; dirty = 0; }
+            if (!busy[cur]) {
+                draw(pix[cur], kk, pp, mm, vis); wl_surface_attach(surf, buf[cur], 0, 0); wl_surface_damage_buffer(surf, 0, 0, W, H); busy[cur] = 1; dirty = 0;
+                fcb = wl_surface_frame(surf); wl_callback_add_listener(fcb, &fr_l, NULL); frame_ready = 0;
+                wl_surface_commit(surf);
+            }
         }
-        wl_surface_commit(surf);
         wl_display_flush(dpy);
 
         int animating = phase != 1;
-        int to = animating ? 14 : (int)(hold_until - now_ms()); if (to < 0) to = 0;
+        int to = animating ? (frame_ready ? 4 : 100) : (int)(hold_until - now_ms()); if (to < 0) to = 0;   // 100 мс — запас, якщо кадр не прийде
         while (wl_display_prepare_read(dpy) != 0) wl_display_dispatch_pending(dpy);
         struct pollfd pf[2] = {{wl_display_get_fd(dpy), POLLIN, 0}, {us, POLLIN, 0}};
-        int n = poll(pf, 2, animating ? 14 : (to > 0 ? to : 1));
+        int n = poll(pf, 2, animating ? to : (to > 0 ? to : 1));
+        if (n == 0 && !frame_ready) { if (fcb) { wl_callback_destroy(fcb); fcb = NULL; } frame_ready = 1; }
         if (n > 0 && (pf[0].revents & POLLIN)) { wl_display_read_events(dpy); wl_display_dispatch_pending(dpy); } else wl_display_cancel_read(dpy);
         if (closed_) break;
         if (n > 0 && (pf[1].revents & POLLIN)) {

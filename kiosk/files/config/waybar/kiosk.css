@@ -92,7 +92,7 @@ window#waybar {
 }
 
 /* Модулі: чорний фон, чисто білі символи */
-#clock, #battery, #cpu, #memory, #language, #custom-mouse, #backlight {
+#clock, #battery, #cpu, #memory, #language, #custom-mouse, #custom-outage, #backlight {
     padding: 2px 8px;
     background-color: transparent;
     color: #ffffff;

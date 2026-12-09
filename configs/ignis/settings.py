@@ -5568,7 +5568,38 @@ class MeguminSettings(QWidget):
                        on_click=lambda: subprocess.Popen(["bash", "-c", "echo show | socat - UNIX-CONNECT:$HOME/.config/SYSui/volume.sock"]),
                        preview=P, preview_mode="osd"),
         ]))
+        self.section(lay, "Світло (kiosk)")
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "Група відключень", "Черга за графіком Yasno, напр. 3.1 — kiosk покаже плашку перед відключенням і коли світло зникне / повернеться",
+                       control=self._outage_field("GROUP", "3.1", 90)),
+            SettingRow("", "", "Регіон (id)", "25 — Київ; інші — у API Yasno", control=self._outage_field("REGION", "25", 70)),
+            SettingRow("", "", "Оператор (id)", "902 — ДТЕК Київські електромережі", control=self._outage_field("DSO", "902", 70)),
+            SettingRow("", "", "Показати тестову плашку", "",
+                       on_click=lambda: subprocess.Popen([str(Path.home() / ".config/hyprland/kioskOS/osd/kpow"), "test"])),
+        ]))
         return page
+
+    def _outage_field(self, key, ph, width):
+        """Поле ~/.config/kioskOS/outage.env (його читає waybar-індикатор світла в kiosk)."""
+        env = Path.home() / ".config" / "kioskOS" / "outage.env"
+        vals = {}
+        try:
+            for ln in env.read_text().splitlines():
+                if "=" in ln and not ln.lstrip().startswith("#"):
+                    k, v = ln.split("=", 1); vals[k.strip()] = v.strip().strip('"\'')
+        except OSError:
+            pass
+        e = QLineEdit(vals.get(key, "")); e.setPlaceholderText(ph); e.setFixedWidth(width)
+        def done(e=e, key=key):
+            import re
+            if not re.fullmatch(r"[0-9.]*", e.text().strip()): return
+            vals[key] = e.text().strip()
+            env.parent.mkdir(parents=True, exist_ok=True)
+            env.write_text("".join('%s="%s"\n' % (k, v) for k, v in vals.items() if v))
+            try: (Path.home() / ".cache" / "kioskOS" / "outage.cache").unlink()   # новий запит при наступному оновленні
+            except OSError: pass
+        e.editingFinished.connect(done)
+        return e
 
     # --- Панелі та віджети ---
     def create_panels_page(self):

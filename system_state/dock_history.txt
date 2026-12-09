@@ -1,5 +1,5 @@
-megumin-settings|preferences-system|sh
-kitty|kitty|kitty
+zenity|zenity|zenity
+firefox|firefox|/usr/lib/firefox/firefox
 org.gnome.nautilus|org.gnome.nautilus|nautilus
 mpv|mpv|mpv
 claude-chat|kitty|claude-chat

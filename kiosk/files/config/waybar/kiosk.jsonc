@@ -4,7 +4,7 @@
     "height": 30,
     "modules-left": ["hyprland/workspaces", "cpu", "memory"],
     "modules-center": ["clock"],
-    "modules-right": ["hyprland/language", "custom/mouse", "backlight", "battery", "power-profiles-daemon"],
+    "modules-right": ["hyprland/language", "custom/outage", "custom/mouse", "backlight", "battery", "power-profiles-daemon"],
     
     "hyprland/workspaces": {
         "disable-scroll": true,
@@ -40,6 +40,13 @@
         "keyboard-name": "at-translated-set-2-keyboard",
         "on-click": "hyprctl switchxkblayout at-translated-set-2-keyboard next"
     },
+    "custom/outage": {
+        "exec": "/home/doki/.config/waybar/outage.sh",
+        "return-type": "json",
+        "interval": 60,
+        "format": "{}"
+    },
+
     "custom/mouse": {
         "exec": "/home/doki/.config/waybar/mouse.sh",
         "return-type": "json",
