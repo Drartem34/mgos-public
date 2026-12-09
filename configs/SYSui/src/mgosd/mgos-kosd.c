@@ -1,0 +1,236 @@
+// mgos-kosd — «Нове OSD (Beta)» для mgOS у стилі kiosk-kosd: чорна плашка з вигинами зверху ПОВЕРХ topbar
+// (layer OVERLAY, y=0), пружне розкриття. Гучність / яскравість екрана / підсвітка клавіатури.
+// Не демон і сам нічого не змінює — лише показує значення, яке йому дали SYSui (volume_osd/brightness_osd
+// викликають його, коли в Налаштуваннях → «OSD і сповіщення» увімкнено «Нове OSD (Beta)»):
+//
+//   mgos-kosd vol|bri|kbd <відсотки 0..100> [muted 0|1] [light 0|1]
+//
+// Перший запуск стає «екземпляром» (абстрактний сокет), наступні лише шлють значення й виходять; через ~1.2 с
+// плашка ховається і процес завершується. Малювання програмне у wl_shm, без GTK/cairo/шрифтів; простій = 0 CPU.
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <time.h>
+#include <unistd.h>
+#include <stddef.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <wayland-client.h>
+#include "wlr-layer-shell.h"
+#include "xdg-shell.h"
+
+#define BW 260            // ширина тіла плашки
+#define FIL 12            // «вигин» біля країв екрана (плашка вливається в верхню межу)
+#define W (BW + 2 * FIL)
+#define H 44              // трохи вище за topbar (42), щоб повністю його закрити
+#define R 16              // радіус нижніх кутів
+#define HOLD_MS 1200
+#define IN_MS 420
+#define OUT_MS 200
+
+enum { K_VOL, K_BRI, K_KBD };
+
+// ───────────── малювання ─────────────
+static inline float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
+static inline float cov(float d) { return clampf(0.5f - d, 0, 1); }
+static float sd_rbox(float px, float py, float cx, float cy, float hx, float hy, float r) {
+    float qx = fabsf(px - cx) - hx + r, qy = fabsf(py - cy) - hy + r;
+    float ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0;
+    return sqrtf(ox * ox + oy * oy) + fminf(fmaxf(qx, qy), 0) - r;
+}
+static float sd_seg(float px, float py, float ax, float ay, float bx, float by) {
+    float pax = px - ax, pay = py - ay, bax = bx - ax, bay = by - ay;
+    float h = clampf((pax * bax + pay * bay) / (bax * bax + bay * bay), 0, 1);
+    float dx = pax - bax * h, dy = pay - bay * h; return sqrtf(dx * dx + dy * dy);
+}
+
+static float icon_cov(int kind, float level, int muted, float x, float y) {   // x,y відносно центру значка
+    float c = 0;
+    if (kind == K_BRI) {                                   // сонце
+        c = cov(sqrtf(x * x + y * y) - 3.2f);
+        for (int i = 0; i < 8; i++) {
+            float a = i * 0.785398f, ca = cosf(a), sa = sinf(a);
+            c = fmaxf(c, cov(sd_seg(x, y, ca * 5.6f, sa * 5.6f, ca * 7.4f, sa * 7.4f) - 0.55f));
+        }
+    } else if (kind == K_VOL) {                            // динамік
+        c = cov(sd_rbox(x, y, -5.5f, 0, 1.8f, 2.4f, 0.4f));
+        c = fmaxf(c, cov(sd_seg(x, y, -4.2f, -2.2f, -0.3f, -5.2f) - 0.6f));
+        c = fmaxf(c, cov(sd_seg(x, y, -4.2f, 2.2f, -0.3f, 5.2f) - 0.6f));
+        c = fmaxf(c, cov(sd_seg(x, y, -0.3f, -5.2f, -0.3f, 5.2f) - 0.6f));
+        if (muted) {
+            c = fmaxf(c, cov(sd_seg(x, y, 3.0f, -3.0f, 8.0f, 3.0f) - 0.6f));
+            c = fmaxf(c, cov(sd_seg(x, y, 3.0f, 3.0f, 8.0f, -3.0f) - 0.6f));
+        } else {
+            float r = sqrtf((x - 0.5f) * (x - 0.5f) + y * y);
+            float ang = fabsf(atan2f(y, x - 0.5f));
+            if (ang < 0.8f && level > 0.0f) c = fmaxf(c, cov(fabsf(r - 4.4f) - 0.55f));
+            if (ang < 0.8f && level > 0.4f) c = fmaxf(c, cov(fabsf(r - 7.4f) - 0.55f));
+        }
+    } else {                                               // клавіатура
+        float ring = fabsf(sd_rbox(x, y, 0, 0, 8, 4.8f, 1.8f)) - 0.55f;
+        c = cov(ring);
+        for (int i = -2; i <= 2; i++) c = fmaxf(c, cov(sqrtf((x - i * 2.6f) * (x - i * 2.6f) + (y + 1.5f) * (y + 1.5f)) - 0.6f));
+        c = fmaxf(c, cov(sd_seg(x, y, -3.8f, 1.6f, 3.8f, 1.6f) - 0.55f));
+    }
+    return c;
+}
+
+// light=0: чорна плашка, світлі значки; light=1: біла плашка, темні значки
+static void draw(uint32_t *px, int kind, int pct, int muted, int light, float s) {
+    float lvl = muted ? 0 : pct / 100.0f; if (lvl > 1) lvl = 1;
+    const float bg = light ? 246.f : 0.f, fg = light ? 26.f : 255.f;
+    const float tx0 = FIL + 44, tx1 = FIL + BW - 22, ty = 20.0f, th = 3.4f;   // доріжка
+    const float ix = FIL + 24, iy = 20.0f;                                    // значок
+    float bw = 64 + (BW - 64) * s, bh = 14 + (H - 14) * s;
+    if (bw > BW) bw = BW; if (bh > H) bh = H;
+    float xl = W / 2.0f - bw / 2, xr = W / 2.0f + bw / 2;
+    float rr = fminf(R, bh * 0.5f), fr = FIL * clampf(s * 1.4f, 0, 1);
+    float ca = clampf((s - 0.55f) / 0.4f, 0, 1);                              // вміст проявляється наприкінці
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        float fx = x + 0.5f, fy = y + 0.5f;
+        float a = cov(sd_rbox(fx, fy, W / 2.0f, bh / 2.0f - rr, bw / 2.0f, bh / 2.0f + rr, rr));
+        if (fr > 0.5f) {                                                      // вигини, що вливають плашку в верхній край
+            if (fx < xl && fx > xl - fr && fy < fr) a = fmaxf(a, clampf(sqrtf((fx - xl + fr) * (fx - xl + fr) + (fy - fr) * (fy - fr)) - fr + 0.5f, 0, 1));
+            if (fx > xr && fx < xr + fr && fy < fr) a = fmaxf(a, clampf(sqrtf((fx - xr - fr) * (fx - xr - fr) + (fy - fr) * (fy - fr)) - fr + 0.5f, 0, 1));
+        }
+        float g = 0;
+        if (ca > 0) {
+            float v = icon_cov(kind, lvl, muted, fx - ix, fy - iy);
+            float tr = cov(sd_rbox(fx, fy, (tx0 + tx1) / 2, ty, (tx1 - tx0) / 2, th / 2, th / 2));
+            float fe = tx0 + (tx1 - tx0) * lvl;
+            float fl = lvl > 0 ? cov(sd_rbox(fx, fy, (tx0 + fe) / 2, ty, (fe - tx0) / 2, th / 2, th / 2)) : 0;
+            g = fmaxf(v, fmaxf(tr * 0.22f, fl)) * ca;
+        }
+        float col = bg + (fg - bg) * g;
+        uint32_t al = (uint32_t)(a * 255 + 0.5f), cc = (uint32_t)(col * a + 0.5f);   // premultiplied ARGB
+        px[y * W + x] = (al << 24) | (cc << 16) | (cc << 8) | cc;
+    }
+}
+
+// ───────────── Wayland ─────────────
+static struct wl_compositor *comp; static struct wl_shm *shm; static struct zwlr_layer_shell_v1 *lsh;
+static struct wl_surface *surf; static struct zwlr_layer_surface_v1 *lsurf;
+static struct wl_buffer *buf[2]; static int busy[2]; static uint32_t *pix[2];
+static int configured, closed_;
+
+static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver) {
+    (void)d;
+    if (!strcmp(iface, "wl_compositor")) comp = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+    else if (!strcmp(iface, "wl_shm")) shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
+    else if (!strcmp(iface, "zwlr_layer_shell_v1")) lsh = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, ver < 4 ? ver : 4);
+}
+static void reg_rm(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
+static const struct wl_registry_listener reg_l = { reg_global, reg_rm };
+static void ls_conf(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h) {
+    (void)d; (void)w; (void)h; zwlr_layer_surface_v1_ack_configure(s, serial); configured = 1;
+}
+static void ls_closed(void *d, struct zwlr_layer_surface_v1 *s) { (void)d; (void)s; closed_ = 1; }
+static const struct zwlr_layer_surface_v1_listener ls_l = { ls_conf, ls_closed };
+static void b_rel(void *d, struct wl_buffer *b) { (void)b; *(int *)d = 0; }
+static const struct wl_buffer_listener b_l = { b_rel };
+static int frame_ready = 1; static struct wl_callback *fcb;
+static void fr_done(void *d, struct wl_callback *cb, uint32_t t) { (void)d; (void)t; wl_callback_destroy(cb); if (fcb == cb) fcb = NULL; frame_ready = 1; }
+static const struct wl_callback_listener fr_l = { fr_done };
+
+static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+static float ease(float t) { t = clampf(t, 0, 1); return t * t * t * (t * (6 * t - 15) + 10); }
+static float spring(float t) { t = clampf(t, 0, 1); return t >= 1 ? 1 : 1 - expf(-8.0f * t) * cosf(8.5f * t); }
+
+static int abstract_addr(struct sockaddr_un *a) {
+    memset(a, 0, sizeof *a); a->sun_family = AF_UNIX;
+    int n = snprintf(a->sun_path + 1, sizeof a->sun_path - 1, "mgos-kosd.%u", (unsigned)getuid());
+    return offsetof(struct sockaddr_un, sun_path) + 1 + n;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 3) { fprintf(stderr, "mgos-kosd vol|bri|kbd <pct> [muted] [light]\n"); return 2; }
+    int kind = !strcmp(argv[1], "vol") ? K_VOL : !strcmp(argv[1], "bri") ? K_BRI : !strcmp(argv[1], "kbd") ? K_KBD : -1;
+    if (kind < 0) return 2;
+    int pct = atoi(argv[2]), muted = argc > 3 ? atoi(argv[3]) : 0, light = argc > 4 ? atoi(argv[4]) : 0;
+    if (pct < 0) pct = 0;
+
+    // вже є екземпляр → передаємо йому значення
+    struct sockaddr_un sa; int sl = abstract_addr(&sa);
+    int us = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    char msg[48]; int ml = snprintf(msg, sizeof msg, "%d %d %d %d", kind, pct, muted, light);
+    if (sendto(us, msg, ml, 0, (struct sockaddr *)&sa, sl) == ml) return 0;
+    if (bind(us, (struct sockaddr *)&sa, sl)) {                   // гонка: хтось встиг першим
+        usleep(30000); sendto(us, msg, ml, 0, (struct sockaddr *)&sa, sl); return 0;
+    }
+
+    struct wl_display *dpy = wl_display_connect(NULL); if (!dpy) return 1;
+    struct wl_registry *reg = wl_display_get_registry(dpy);
+    wl_registry_add_listener(reg, &reg_l, NULL); wl_display_roundtrip(dpy);
+    if (!comp || !shm || !lsh) return 1;
+
+    int bsz = W * H * 4;
+    int fd = memfd_create("mgos-kosd", MFD_CLOEXEC); if (fd < 0 || ftruncate(fd, bsz * 2)) return 1;
+    uint8_t *mem = mmap(NULL, bsz * 2, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, bsz * 2);
+    for (int i = 0; i < 2; i++) {
+        pix[i] = (uint32_t *)(mem + i * bsz);
+        buf[i] = wl_shm_pool_create_buffer(pool, i * bsz, W, H, W * 4, WL_SHM_FORMAT_ARGB8888);
+        wl_buffer_add_listener(buf[i], &b_l, &busy[i]);
+    }
+    wl_shm_pool_destroy(pool); close(fd);
+
+    surf = wl_compositor_create_surface(comp);
+    struct wl_region *empty = wl_compositor_create_region(comp);   // клік наскрізь
+    wl_surface_set_input_region(surf, empty); wl_region_destroy(empty);
+    lsurf = zwlr_layer_shell_v1_get_layer_surface(lsh, surf, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "mgos_kosd");
+    zwlr_layer_surface_v1_add_listener(lsurf, &ls_l, NULL);
+    zwlr_layer_surface_v1_set_size(lsurf, W, H);
+    zwlr_layer_surface_v1_set_anchor(lsurf, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
+    zwlr_layer_surface_v1_set_exclusive_zone(lsurf, -1);           // ігнорує зону topbar → y=0, поверх нього
+    zwlr_layer_surface_v1_set_keyboard_interactivity(lsurf, 0);
+    wl_surface_commit(surf);
+    while (!configured && !closed_ && wl_display_dispatch(dpy) >= 0) {}
+    if (closed_) return 1;
+
+    int cur = 0, kk = kind, pp = pct, mm = muted, ll = light;
+    double t0 = now_ms(), hold_until = t0 + HOLD_MS;
+    float vis = 0; int phase = 0;                                  // 0 — розкриття, 1 — утримання, 2 — згортання
+    double ph_start = t0, ph_from = 0;
+    int dirty = 1;
+
+    for (;;) {
+        double t = now_ms();
+        if (phase == 0) { vis = ph_from + (1 - ph_from) * spring((t - ph_start) / IN_MS); if (t - ph_start >= IN_MS) { vis = 1; phase = 1; } }
+        else if (phase == 2) { vis = ph_from * (1 - ease((t - ph_start) / OUT_MS)); if (t - ph_start >= OUT_MS) break; }
+        else if (t >= hold_until) { phase = 2; ph_start = t; ph_from = 1; }
+
+        if (phase != 1) dirty = 1;
+        if (dirty && frame_ready) {
+            if (busy[cur]) cur ^= 1;
+            if (!busy[cur]) {
+                draw(pix[cur], kk, pp, mm, ll, vis); wl_surface_attach(surf, buf[cur], 0, 0); wl_surface_damage_buffer(surf, 0, 0, W, H); busy[cur] = 1; dirty = 0;
+                fcb = wl_surface_frame(surf); wl_callback_add_listener(fcb, &fr_l, NULL); frame_ready = 0;
+                wl_surface_commit(surf);
+            }
+        }
+        wl_display_flush(dpy);
+
+        int animating = phase != 1;
+        int to = animating ? (frame_ready ? 4 : 100) : (int)(hold_until - now_ms()); if (to < 0) to = 0;
+        while (wl_display_prepare_read(dpy) != 0) wl_display_dispatch_pending(dpy);
+        struct pollfd pf[2] = {{wl_display_get_fd(dpy), POLLIN, 0}, {us, POLLIN, 0}};
+        int n = poll(pf, 2, animating ? to : (to > 0 ? to : 1));
+        if (n == 0 && !frame_ready) { if (fcb) { wl_callback_destroy(fcb); fcb = NULL; } frame_ready = 1; }
+        if (n > 0 && (pf[0].revents & POLLIN)) { wl_display_read_events(dpy); wl_display_dispatch_pending(dpy); } else wl_display_cancel_read(dpy);
+        if (closed_) break;
+        if (n > 0 && (pf[1].revents & POLLIN)) {
+            char b[64]; ssize_t r;
+            while ((r = recv(us, b, sizeof b - 1, 0)) > 0) { b[r] = 0; sscanf(b, "%d %d %d %d", &kk, &pp, &mm, &ll); dirty = 1; }
+            double tn = now_ms(); hold_until = tn + HOLD_MS;
+            if (phase == 2) { phase = 0; ph_start = tn; ph_from = vis; }
+        }
+    }
+    wl_display_flush(dpy);
+    return 0;
+}
