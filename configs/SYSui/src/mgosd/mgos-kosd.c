@@ -148,20 +148,47 @@ static int abstract_addr(struct sockaddr_un *a) {
     return offsetof(struct sockaddr_un, sun_path) + 1 + n;
 }
 
+// забирає всі повідомлення з сокета; приймає лише від свого користувача (абстрактний сокет не має прав доступу).
+// Повертає кількість прийнятих.
+static int recv_msgs(int us, int *kk, int *pp, int *mm, int *ll) {
+    int got = 0;
+    for (;;) {
+        char b[64]; union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(struct ucred))]; } cm;
+        struct iovec io = { b, sizeof b - 1 };
+        struct msghdr mh = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = cm.buf, .msg_controllen = sizeof cm.buf };
+        ssize_t r = recvmsg(us, &mh, MSG_DONTWAIT);
+        if (r < 0) { if (errno == EINTR) continue; break; }
+        struct cmsghdr *c = CMSG_FIRSTHDR(&mh); struct ucred cr;
+        if (!c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_CREDENTIALS) continue;
+        memcpy(&cr, CMSG_DATA(c), sizeof cr);
+        if (cr.uid != getuid()) continue;
+        b[r] = 0; int k, p, m, l;
+        if (sscanf(b, "%d %d %d %d", &k, &p, &m, &l) != 4 || k < K_VOL || k > K_KBD) continue;
+        *kk = k; *pp = p < 0 ? 0 : p > 100 ? 100 : p; *mm = !!m; *ll = !!l; got++;
+    }
+    return got;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "mgos-kosd vol|bri|kbd <pct> [muted] [light]\n"); return 2; }
     int kind = !strcmp(argv[1], "vol") ? K_VOL : !strcmp(argv[1], "bri") ? K_BRI : !strcmp(argv[1], "kbd") ? K_KBD : -1;
     if (kind < 0) return 2;
     int pct = atoi(argv[2]), muted = argc > 3 ? atoi(argv[3]) : 0, light = argc > 4 ? atoi(argv[4]) : 0;
-    if (pct < 0) pct = 0;
+    pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    muted = !!muted; light = !!light;
 
     // вже є екземпляр → передаємо йому значення
     struct sockaddr_un sa; int sl = abstract_addr(&sa);
-    int us = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    int us = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0); if (us < 0) return 1;
     char msg[48]; int ml = snprintf(msg, sizeof msg, "%d %d %d %d", kind, pct, muted, light);
-    if (sendto(us, msg, ml, 0, (struct sockaddr *)&sa, sl) == ml) return 0;
-    if (bind(us, (struct sockaddr *)&sa, sl)) {                   // гонка: хтось встиг першим
-        usleep(30000); sendto(us, msg, ml, 0, (struct sockaddr *)&sa, sl); return 0;
+    { int one = 1; setsockopt(us, SOL_SOCKET, SO_PASSCRED, &one, sizeof one); }   // до bind — щоб жодне повідомлення не прийшло без підпису
+    // або передаємо значення живому екземпляру, або стаємо ним самі. Якщо хтось інший саме зайняв адресу
+    // (або старий екземпляр саме закривається) — пробуємо ще раз, а не губимо натискання.
+    for (int i = 0;; i++) {
+        if (sendto(us, msg, ml, 0, (struct sockaddr *)&sa, sl) == ml) return 0;
+        if (!bind(us, (struct sockaddr *)&sa, sl)) break;
+        if (i == 20) return 1;
+        usleep(10000);
     }
 
     struct wl_display *dpy = wl_display_connect(NULL); if (!dpy) return 1;
@@ -202,7 +229,14 @@ int main(int argc, char **argv) {
     for (;;) {
         double t = now_ms();
         if (phase == 0) { vis = ph_from + (1 - ph_from) * spring((t - ph_start) / IN_MS); if (t - ph_start >= IN_MS) { vis = 1; phase = 1; } }
-        else if (phase == 2) { vis = ph_from * (1 - ease((t - ph_start) / OUT_MS)); if (t - ph_start >= OUT_MS) break; }
+        else if (phase == 2) {
+            vis = ph_from * (1 - ease((t - ph_start) / OUT_MS));
+            if (t - ph_start >= OUT_MS) {
+                // останній шанс: значення, що прилетіло в цей момент, не губимо — показуємо плашку знову
+                if (!recv_msgs(us, &kk, &pp, &mm, &ll)) { close(us); break; }   // закрили сокет одразу → наступний запуск стане новим екземпляром
+                dirty = 1; hold_until = t + HOLD_MS; phase = 0; ph_start = t; ph_from = 0; vis = 0;
+            }
+        }
         else if (t >= hold_until) { phase = 2; ph_start = t; ph_from = 1; }
 
         if (phase != 1) dirty = 1;
@@ -225,10 +259,11 @@ int main(int argc, char **argv) {
         if (n > 0 && (pf[0].revents & POLLIN)) { wl_display_read_events(dpy); wl_display_dispatch_pending(dpy); } else wl_display_cancel_read(dpy);
         if (closed_) break;
         if (n > 0 && (pf[1].revents & POLLIN)) {
-            char b[64]; ssize_t r;
-            while ((r = recv(us, b, sizeof b - 1, 0)) > 0) { b[r] = 0; sscanf(b, "%d %d %d %d", &kk, &pp, &mm, &ll); dirty = 1; }
-            double tn = now_ms(); hold_until = tn + HOLD_MS;
-            if (phase == 2) { phase = 0; ph_start = tn; ph_from = vis; }
+            if (recv_msgs(us, &kk, &pp, &mm, &ll)) {
+                dirty = 1;
+                double tn = now_ms(); hold_until = tn + HOLD_MS;
+                if (phase == 2) { phase = 0; ph_start = tn; ph_from = vis; }
+            }
         }
     }
     wl_display_flush(dpy);

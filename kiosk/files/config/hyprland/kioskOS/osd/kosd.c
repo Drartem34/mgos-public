@@ -45,6 +45,38 @@ static int run_wait(char *const argv[]) {
     int st; waitpid(p, &st, 0); return st;
 }
 
+// запускає програму без shell і читає її stdout (до sz-1 байт); stderr → /dev/null
+static int run_read(char *const argv[], char *out, size_t sz) {
+    int pp[2]; out[0] = 0;
+    if (pipe2(pp, O_CLOEXEC)) return -1;
+    posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, pp[1], 1);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    pid_t p; int rc = posix_spawnp(&p, argv[0], &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa); close(pp[1]);
+    if (rc) { close(pp[0]); return -1; }
+    size_t n = 0; ssize_t r;
+    while (n < sz - 1 && (r = read(pp[0], out + n, sz - 1 - n)) != 0) { if (r < 0) { if (errno == EINTR) continue; break; } n += r; }
+    out[n] = 0; close(pp[0]);
+    int st; waitpid(p, &st, 0); return 0;
+}
+
+// запит до сокета Hyprland напряму (як hyprctl, але без зайвого процесу); "" — якщо не вийшло
+static void hypr_request(const char *req, char *out, size_t sz) {
+    out[0] = 0;
+    const char *xdg = getenv("XDG_RUNTIME_DIR"), *sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    if (!xdg || !sig) return;
+    struct sockaddr_un a; memset(&a, 0, sizeof a); a.sun_family = AF_UNIX;
+    if (snprintf(a.sun_path, sizeof a.sun_path, "%s/hypr/%s/.socket.sock", xdg, sig) >= (int)sizeof a.sun_path) return;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0); if (fd < 0) return;
+    struct timeval tv = { 0, 300000 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    if (connect(fd, (struct sockaddr *)&a, sizeof a) || write(fd, req, strlen(req)) != (ssize_t)strlen(req)) { close(fd); return; }
+    size_t n = 0; ssize_t r;
+    while (n < sz - 1 && (r = read(fd, out + n, sz - 1 - n)) > 0) n += r;
+    out[n] = 0; close(fd);
+}
+
 static int read_int(const char *path) {
     int fd = open(path, O_RDONLY); if (fd < 0) return -1;
     char b[32]; int n = read(fd, b, sizeof b - 1); close(fd);
@@ -89,9 +121,8 @@ static int do_action(int kind, const char *act, int *pct, int *muted) {
         if (!strcmp(act, "up")) { char *a[] = {"wpctl","set-volume","-l","1.0","@DEFAULT_AUDIO_SINK@","5%+",NULL}; run_wait(a); }
         else if (!strcmp(act, "down")) { char *a[] = {"wpctl","set-volume","@DEFAULT_AUDIO_SINK@","5%-",NULL}; run_wait(a); }
         else if (!strcmp(act, "mute")) { char *a[] = {"wpctl","set-mute","@DEFAULT_AUDIO_SINK@","toggle",NULL}; run_wait(a); }
-        FILE *f = popen("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", "r");
-        if (!f) return -1;
-        char b[96] = ""; if (!fgets(b, sizeof b, f)) b[0] = 0; pclose(f);
+        char *g[] = {"wpctl","get-volume","@DEFAULT_AUDIO_SINK@",NULL};
+        char b[96]; if (run_read(g, b, sizeof b)) return -1;
         double v; if (sscanf(b, "Volume: %lf", &v) != 1) return -1;
         *pct = (int)(v * 100 + 0.5); *muted = strstr(b, "MUTED") != NULL; return 0;
     }
@@ -100,7 +131,6 @@ static int do_action(int kind, const char *act, int *pct, int *muted) {
         if (first_dev("/sys/class/backlight", NULL, dev, sizeof dev)) return -1;
         int fine = act[strlen(act) - 1] == 'f';
         int dir = act[0] == 'u' ? 1 : -1;
-        int max = read_int("/sys/class/backlight/intel_backlight/max_brightness"); (void)max;
         int minv = 1;
         char pm[300]; snprintf(pm, sizeof pm, "%s/max_brightness", dev);
         int m = read_int(pm); if (m > 0 && !fine) minv = m / 100 > 0 ? m / 100 : 1;
@@ -227,6 +257,27 @@ static int abstract_addr(struct sockaddr_un *a) {
     return offsetof(struct sockaddr_un, sun_path) + 1 + n;
 }
 
+// забирає всі повідомлення з сокета; приймає лише від свого користувача (абстрактний сокет не має прав доступу).
+// Повертає кількість прийнятих.
+static int recv_msgs(int us, int *kk, int *pp, int *mm) {
+    int got = 0;
+    for (;;) {
+        char b[64]; union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(struct ucred))]; } cm;
+        struct iovec io = { b, sizeof b - 1 };
+        struct msghdr mh = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = cm.buf, .msg_controllen = sizeof cm.buf };
+        ssize_t r = recvmsg(us, &mh, MSG_DONTWAIT);
+        if (r < 0) { if (errno == EINTR) continue; break; }
+        struct cmsghdr *c = CMSG_FIRSTHDR(&mh); struct ucred cr;
+        if (!c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_CREDENTIALS) continue;
+        memcpy(&cr, CMSG_DATA(c), sizeof cr);
+        if (cr.uid != getuid()) continue;
+        b[r] = 0; int k, p, m;
+        if (sscanf(b, "%d %d %d", &k, &p, &m) != 3 || k < K_VOL || k > K_KBD) continue;
+        *kk = k; *pp = p < 0 ? 0 : p > 100 ? 100 : p; *mm = !!m; got++;
+    }
+    return got;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "kosd vol|bri|kbd дія\n"); return 2; }
     int kind = !strcmp(argv[1], "vol") ? K_VOL : !strcmp(argv[1], "bri") ? K_BRI : !strcmp(argv[1], "kbd") ? K_KBD : -1;
@@ -236,11 +287,16 @@ int main(int argc, char **argv) {
 
     // вже є екземпляр → передаємо йому значення
     struct sockaddr_un sa; int sl = abstract_addr(&sa);
-    int us = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    int us = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0); if (us < 0) return 1;
     char msg[32]; int ml = snprintf(msg, sizeof msg, "%d %d %d", kind, pct, muted);
-    if (sendto(us, msg, ml, 0, (struct sockaddr *)&sa, sl) == ml) return 0;
-    if (bind(us, (struct sockaddr *)&sa, sl)) {                   // гонка: хтось встиг першим
-        usleep(30000); sendto(us, msg, ml, 0, (struct sockaddr *)&sa, sl); return 0;
+    // або передаємо значення живому екземпляру, або стаємо ним самі. Якщо хтось інший саме зайняв адресу
+    // (або старий екземпляр саме закривається) — пробуємо ще раз, а не губимо натискання.
+    { int one = 1; setsockopt(us, SOL_SOCKET, SO_PASSCRED, &one, sizeof one); }   // до bind — щоб жодне повідомлення не прийшло без підпису
+    for (int i = 0;; i++) {
+        if (sendto(us, msg, ml, 0, (struct sockaddr *)&sa, sl) == ml) return 0;
+        if (!bind(us, (struct sockaddr *)&sa, sl)) break;
+        if (i == 20) return 1;
+        usleep(10000);
     }
 
     struct wl_display *dpy = wl_display_connect(NULL); if (!dpy) return 1;
@@ -277,14 +333,14 @@ int main(int argc, char **argv) {
     // якщо waybar видно (немає fullscreen) — плашка виїжджає з-під нього; інакше — від верху екрана
     int top = 0;
     { const char *e = getenv("KOSD_BAR"); int bar = e ? atoi(e) : 30;
-      FILE *f = popen("hyprctl -j activeworkspace 2>/dev/null", "r");
-      char b[1024] = ""; size_t n = f ? fread(b, 1, sizeof b - 1, f) : 0; b[n] = 0; if (f) pclose(f);
+      char b[1024]; hypr_request("j/activeworkspace", b, sizeof b);
+      if (!b[0]) { char *a[] = {"hyprctl","-j","activeworkspace",NULL}; run_read(a, b, sizeof b); }   // запасний шлях
       const char *h = strstr(b, "\"hasfullscreen\":"); int fs = 0;
       if (h) { h += 16; while (*h == ' ') h++; fs = *h == 't'; }
       top = fs ? 0 : bar; }
     zwlr_layer_surface_v1_set_margin(lsurf, top, 0, 0, 0);
     int cur = 0, kk = kind, pp = pct, mm = muted;
-    double t0 = now_ms(), hold_until = t0 + HOLD_MS, from_t = 0;   // from_t — стартова «видимість» (0..1)
+    double t0 = now_ms(), hold_until = t0 + HOLD_MS;
     float vis = 0; int phase = 0;                                  // 0 — виїзд, 1 — утримання, 2 — заїзд
     double ph_start = t0, ph_from = 0;
     int dirty = 1;
@@ -292,9 +348,15 @@ int main(int argc, char **argv) {
     for (;;) {
         double t = now_ms();
         if (phase == 0) { vis = ph_from + (1 - ph_from) * spring((t - ph_start) / IN_MS); if (t - ph_start >= IN_MS) { vis = 1; phase = 1; } }
-        else if (phase == 2) { vis = ph_from * (1 - ease((t - ph_start) / OUT_MS)); if (t - ph_start >= OUT_MS) break; }
+        else if (phase == 2) {
+            vis = ph_from * (1 - ease((t - ph_start) / OUT_MS));
+            if (t - ph_start >= OUT_MS) {
+                // останній шанс: натискання, що прилетіло в цей момент, не губимо — показуємо плашку знову
+                if (!recv_msgs(us, &kk, &pp, &mm)) { close(us); break; }   // закрили сокет одразу → наступний kosd стане новим екземпляром
+                dirty = 1; hold_until = t + HOLD_MS; phase = 0; ph_start = t; ph_from = 0; vis = 0;
+            }
+        }
         else if (t >= hold_until) { phase = 2; ph_start = t; ph_from = 1; }
-        (void)from_t;
 
         if (phase != 1) dirty = 1;                                  // анімація → перемалювати кадр
         if (dirty && frame_ready) {                                // малюємо лише коли композитор готовий до кадру
@@ -316,10 +378,11 @@ int main(int argc, char **argv) {
         if (n > 0 && (pf[0].revents & POLLIN)) { wl_display_read_events(dpy); wl_display_dispatch_pending(dpy); } else wl_display_cancel_read(dpy);
         if (closed_) break;
         if (n > 0 && (pf[1].revents & POLLIN)) {
-            char b[64]; ssize_t r;
-            while ((r = recv(us, b, sizeof b - 1, 0)) > 0) { b[r] = 0; sscanf(b, "%d %d %d", &kk, &pp, &mm); dirty = 1; }
-            double tn = now_ms(); hold_until = tn + HOLD_MS;
-            if (phase == 2) { phase = 0; ph_start = tn; ph_from = vis; }
+            if (recv_msgs(us, &kk, &pp, &mm)) {
+                dirty = 1;
+                double tn = now_ms(); hold_until = tn + HOLD_MS;
+                if (phase == 2) { phase = 0; ph_start = tn; ph_from = vis; }
+            }
         }
         if (!animating && !dirty && n <= 0 && now_ms() < hold_until) continue;   // нічого не змінилось
     }
