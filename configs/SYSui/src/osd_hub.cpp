@@ -36,6 +36,9 @@
 #include <functional>
 #include <atomic>
 #include <mutex>
+#include <cstdio>
+#include <gio/gio.h>
+#include <sys/time.h>
 
 namespace vol {
 #include "volume_osd.cpp"

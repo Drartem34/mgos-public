@@ -1,5 +1,8 @@
-com.megumin.installer|com.megumin.installer|"/home/doki/.local/share/mgos/recovery/install-gui.sh"
+spotify|spotify|spotify-launcher
+org.gnome.nautilus|org.gnome.nautilus|nautilus
 megumin-settings|preferences-system|sh
+kitty|kitty|kitty
+com.megumin.installer|com.megumin.installer|"/home/doki/.local/share/mgos/recovery/install-gui.sh"
 mgos-zram-setup|kitty|mgos-zram-setup
 firefox|firefox|/usr/lib/firefox/firefox
 ai.storyteller.photocraft|ai.storyteller.photocraft|"/home/doki/Downloads/photocraft-0.7.0-linux-x86_64.AppImage"

@@ -9,6 +9,10 @@
 #include <fstream>
 #include <algorithm>
 #include <cstring> // Для очищення пам'яті (memset)
+#include <vector>
+#include <cstdio>
+#include <gio/gio.h>
+#include <sys/time.h>
 
 GtkWidget* osd_window = nullptr;
 GtkWidget* title_label = nullptr;
@@ -20,15 +24,76 @@ std::string current_art_url = "";
 GtkCssProvider* art_css_provider = nullptr;
 
 // ================= ЛОГІКА ПЛЕЄРА =================
-static std::string exec(const std::string& cmd) {
-    FILE* pipe = popen(cmd.c_str(), "r");
-    if (!pipe) return "";
-    char buf[256];
-    std::string res;
-    while (fgets(buf, sizeof(buf), pipe)) res += buf;
-    pclose(pipe);
-    if (!res.empty() && res.back() == '\n') res.pop_back();
+// Запускає програму НАПРЯМУ, без shell: аргументи (назва плеєра, URL обкладинки) ніяк не інтерпретуються,
+// тож метадані треку не можуть «вистрілити» командою. Повертає stdout без кінцевих \n.
+static std::string run(const std::vector<std::string>& args) {
+    std::vector<char*> argv;
+    for (auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    gchar* out = nullptr;
+    if (!g_spawn_sync(nullptr, argv.data(), nullptr,
+                      (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
+                      nullptr, nullptr, &out, nullptr, nullptr, nullptr)) return "";
+    std::string res = out ? out : "";
+    g_free(out);
+    while (!res.empty() && res.back() == '\n') res.pop_back();
     return res;
+}
+
+static void set_art_css(const std::string& file_path) {
+    std::string css;
+    if (file_path.empty()) {
+        css = ".art-box { background-image: none; }";
+    } else {
+        GFile* f = g_file_new_for_path(file_path.c_str());
+        char* uri = g_file_get_uri(f);
+        g_object_unref(f);
+        std::string u = uri ? uri : "";
+        g_free(uri);
+        // URI може містити ' — у CSS-рядку його треба екранувати
+        std::string esc;
+        for (char c : u) { if (c == '\'') esc += "%27"; else if (c == '\\') esc += "%5C"; else esc += c; }
+        css = ".art-box { background-image: url('" + esc + "'); background-size: cover; background-position: center; }";
+    }
+    gtk_css_provider_load_from_string(art_css_provider, css.c_str());
+}
+
+// кеш обкладинок: ~/.cache/SYSui/art (0700), а не спільний /tmp з передбачуваними іменами
+static std::string art_cache_dir() {
+    static std::string dir = [] {
+        std::string d = std::string(g_get_user_cache_dir()) + "/SYSui/art";
+        g_mkdir_with_parents(d.c_str(), 0700);
+        return d;
+    }();
+    return dir;
+}
+
+struct ArtJob { std::string key, tmp, path; };
+
+static void on_art_downloaded(GObject* src, GAsyncResult* res, gpointer data) {
+    ArtJob* job = static_cast<ArtJob*>(data);
+    GError* err = nullptr;
+    gboolean ok = g_subprocess_wait_check_finish(G_SUBPROCESS(src), res, &err);
+    if (err) g_error_free(err);
+    if (ok && rename(job->tmp.c_str(), job->path.c_str()) == 0) {
+        if (job->key == current_art_url) set_art_css(job->path);   // трек не встиг змінитися
+    } else {
+        unlink(job->tmp.c_str());
+    }
+    g_object_unref(src);
+    delete job;
+}
+
+// Завантаження обкладинки у фоні: головний цикл GTK більше не зависає, поки curl тягне картинку
+static void fetch_art_async(const std::string& key, const std::string& url, const std::string& path) {
+    static unsigned seq = 0;   // унікальний тимчасовий файл: два завантаження однієї обкладинки не пишуть в один файл
+    ArtJob* job = new ArtJob{key, path + "." + std::to_string(getpid()) + "." + std::to_string(++seq) + ".part", path};
+    GError* err = nullptr;
+    GSubprocess* p = g_subprocess_new((GSubprocessFlags)(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE), &err,
+                                      "curl", "-fsSL", "--proto", "=https,http", "--max-time", "8",
+                                      "--max-filesize", "5000000", "-o", job->tmp.c_str(), "--", url.c_str(), nullptr);
+    if (!p) { if (err) g_error_free(err); delete job; return; }
+    g_subprocess_wait_check_async(p, nullptr, on_art_downloaded, job);
 }
 
 void update_music_ui() {
@@ -37,42 +102,68 @@ void update_music_ui() {
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(art_css_provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
 
+    // Один виклик замість пайплайна grep|head|cut. Пріоритет: Spotify, якщо грає; інакше перший плеєр, що грає.
+    // (Старий варіант брав перше слово з `playerctl -a status`, тобто «Playing», а не назву плеєра.)
     std::string player = "spotify";
-    std::string status = exec("playerctl -p spotify status 2>/dev/null");
-    if (status.find("Playing") == std::string::npos) {
-        std::string active = exec("playerctl -a status | grep Playing | head -n 1 | cut -d' ' -f1");
-        if (!active.empty()) player = active;
+    {
+        std::string list = run({"playerctl", "-a", "status", "--format", "{{playerName}}\t{{status}}"});
+        std::string first_playing;
+        size_t pos = 0;
+        while (pos <= list.size()) {
+            size_t eol = list.find('\n', pos);
+            std::string line = list.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+            size_t tab = line.find('\t');
+            if (tab != std::string::npos && line.compare(tab + 1, std::string::npos, "Playing") == 0) {
+                std::string name = line.substr(0, tab);
+                if (name == "spotify") { first_playing = name; break; }
+                if (first_playing.empty()) first_playing = name;
+            }
+            if (eol == std::string::npos) break;
+            pos = eol + 1;
+        }
+        if (!first_playing.empty()) player = first_playing;
     }
 
-    std::string p_arg = "-p " + player;
-    std::string title = exec("playerctl " + p_arg + " metadata --format '{{title}}' 2>/dev/null");
-    std::string artist = exec("playerctl " + p_arg + " metadata --format '{{artist}}' 2>/dev/null");
-    std::string art_url = exec("playerctl " + p_arg + " metadata --format '{{mpris:artUrl}}' 2>/dev/null");
-    
+    // Назва, виконавець і обкладинка одним викликом (було три). Розбираємо з кінця: обкладинка — останній рядок,
+    // виконавець — передостанній, решта — назва (на випадок \n у назві).
+    std::string meta = run({"playerctl", "-p", player, "metadata", "--format", "{{title}}\n{{artist}}\n{{mpris:artUrl}}"});
+    std::string title, artist, art_url;
+    {
+        size_t l2 = meta.rfind('\n');
+        if (l2 != std::string::npos) {
+            art_url = meta.substr(l2 + 1);
+            size_t l1 = l2 > 0 ? meta.rfind('\n', l2 - 1) : std::string::npos;
+            if (l1 != std::string::npos) { title = meta.substr(0, l1); artist = meta.substr(l1 + 1, l2 - l1 - 1); }
+            else title = meta.substr(0, l2);
+        } else title = meta;
+    }
+
     gtk_label_set_text(GTK_LABEL(title_label), title.empty() ? "..." : title.c_str());
     gtk_label_set_text(GTK_LABEL(artist_label), artist.empty() ? "..." : artist.c_str());
 
     if (!art_url.empty() && art_url != current_art_url) {
         current_art_url = art_url;
-        
-        if (art_url.find("googleusercontent.com") != std::string::npos || art_url.find("spotify") != std::string::npos) {
-             art_url = "https://i.scdn.co/image/" + art_url.substr(art_url.find_last_of('/') + 1);
+
+        if (art_url.rfind("file://", 0) == 0) {
+            char* fn = g_filename_from_uri(art_url.c_str(), nullptr, nullptr);   // розкодовує %20 тощо
+            set_art_css(fn && g_file_test(fn, G_FILE_TEST_IS_REGULAR) ? fn : "");
+            g_free(fn);
+            return;
+        }
+        if (art_url.rfind("https://", 0) != 0 && art_url.rfind("http://", 0) != 0) { set_art_css(""); return; }
+
+        std::string url = art_url;
+        if (url.find("googleusercontent.com") != std::string::npos || url.find("spotify") != std::string::npos) {
+            url = "https://i.scdn.co/image/" + url.substr(url.find_last_of('/') + 1);
         }
 
-        std::string hash_str = std::to_string(std::hash<std::string>{}(art_url));
-        std::string path = "/tmp/m_art_" + hash_str + ".png";
-
-        if (art_url.find("file://") == 0) {
-            path = art_url.substr(7);
+        std::string path = art_cache_dir() + "/" + std::to_string(std::hash<std::string>{}(url)) + ".img";
+        if (g_file_test(path.c_str(), G_FILE_TEST_IS_REGULAR)) {
+            set_art_css(path);
         } else {
-            std::ifstream f(path);
-            if (!f.good()) {
-                exec("curl -sL '" + art_url + "' -o " + path);
-            }
+            set_art_css("");                          // поки качається — порожня рамка, а не обкладинка попереднього треку
+            fetch_art_async(art_url, url, path);
         }
-        
-        std::string css = ".art-box { background-image: url('file://" + path + "'); background-size: cover; background-position: center; }";
-        gtk_css_provider_load_from_string(art_css_provider, css.c_str());
     }
 }
 
@@ -124,6 +215,8 @@ gboolean on_socket_message(GIOChannel *source, GIOCondition condition, gpointer 
     int client_fd = accept(server_fd, NULL, NULL);
     
     if (client_fd >= 0) {
+        struct timeval tv { 0, 200000 };   // клієнт, що підключився й мовчить, не повісить головний цикл GTK
+        setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         char buffer[256] = {0};
         int bytes_read = read(client_fd, buffer, sizeof(buffer)-1);
         
@@ -147,7 +240,7 @@ gboolean on_socket_message(GIOChannel *source, GIOCondition condition, gpointer 
 void setup_ipc_socket(const char* socket_path) {
     unlink(socket_path); 
     
-    int server_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int server_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);   // CLOEXEC: сокет не тече в дочірні процеси (curl, playerctl)
     if (server_fd < 0) return;
 
     struct sockaddr_un addr;
@@ -155,9 +248,10 @@ void setup_ipc_socket(const char* socket_path) {
     addr.sun_family = AF_UNIX;
     strncpy(addr.sun_path, socket_path, sizeof(addr.sun_path)-1);
     
-    if (bind(server_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) return;
-    
-    listen(server_fd, 5);
+    if (bind(server_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0 || listen(server_fd, 5) < 0) {
+        close(server_fd);   // раніше дескриптор тут витікав
+        return;
+    }
 
     GIOChannel* channel = g_io_channel_unix_new(server_fd);
     g_io_add_watch(channel, G_IO_IN, on_socket_message, NULL);
