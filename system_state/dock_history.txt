@@ -1,7 +1,5 @@
-spotify|spotify|spotify-launcher
-org.gnome.nautilus|org.gnome.nautilus|nautilus
 megumin-settings|preferences-system|sh
-kitty|kitty|kitty
+org.gnome.nautilus|org.gnome.nautilus|nautilus
 com.megumin.installer|com.megumin.installer|"/home/doki/.local/share/mgos/recovery/install-gui.sh"
 mgos-zram-setup|kitty|mgos-zram-setup
 firefox|firefox|/usr/lib/firefox/firefox

@@ -5,6 +5,25 @@
 
 `## YYYY-MM-DD — коротка назва [#задача]`
 
+## 2026-12-10 — mgOS Beta-OSD: `mgos-kosd trk next|prev|toggle` — плашка музики [#152, claude]
+- `SYSui/src/mgosd/mgos-trk.h` (новий, порт з kiosk kosd.c; kosd.c не чіпав): playerctl без shell, allowlist музичних плеєрів (spotify, mpd, mpv, vlc, rhythmbox, strawberry… браузери відсіяні), вибір того що грає, TrueType-растеризатор тексту «назва — виконавець». `mgos-kosd.c`: kind K_TRK, значки ⏭/⏮/⏯ (sd_tri), поверхня 364 px (тіло треку 340, vol/bri 260 по центру), старий стиль/анімація лишилися. Світла/темна тема — через gsettings. Beta вимкнено (settings.json osd_beta≠true) → `trk` викликає media.sh (стара плашка osd_hub, без dunst).
+- Виправлено порядок сокета: bind → sendto (при EADDRINUSE), сокет перестворюється на кожну спробу (SO_PASSCRED autobind→EINVAL не повертається).
+- `hyprland.conf`: SUPER+F10, Shift+F7/F8/F9, XF86AudioPlay/Next/Prev → `~/.config/SYSui/bin/mgos-kosd trk …` (dunst music_notify.sh прибрано).
+- ✅ `make -C ~/.config/SYSui/src/mgosd` збирається (лише косметичні -Wmisleading-indentation). 🟡 НЕ перевірено: живий `trk toggle`, grim-знімки світла/темна, PNG-тест — запуск бінарника/grim не дозволено в цьому воркері. Обкладинка (#151) НЕ додана: у kosd.c її немає, #151 не виконано. `hyprctl reload` потрібен власнику.
+
+## 2026-12-10 — KIOSK: kosd trk next|prev|toggle — плашка треку [#150, claude]
+- `kiosk/.../kioskOS/osd/kosd.c`: нова дія `kosd trk next|prev|toggle`: playerctl next/previous/play-pause (posix_spawn, без shell), після next/prev чекає зміни метаданих (до 5×80 мс), бере `{{title}}\t{{artist}}`, малює ту саму плашку (позиція, радіус, суцільний колір, анімація IN/OUT, wl_shm; поверхня тепер 332 px широка, тіло гучності/яскравості 236 як раніше, тіло треку 320) зі значком ⏭/⏮/⏯ (SDF) і текстом «назва — виконавець» з обрізанням «…». Не демон: екземпляр живе ~1.2 с, наступні виклики шлють текст по абстрактному сокету.
+- Текст: власний мінімальний TrueType-растеризатор (glyf, cmap 4/12, складені гліфи, signed-area покриття) з `/usr/share/fonts/apple-fonts/SF-Compact.ttf` (запас: DejaVu/Noto); шрифт mmap лише на час рендера рядка, кеш не тримається; нових залежностей немає.
+- `kiosk.conf`: `bindl` XF86AudioPlay → `kosd trk toggle`, додано XF86AudioNext/Prev → `kosd trk next|prev`. `Makefile`: ціль `make test` (kosd_test.c — рендер у PNG без Wayland, ASan/UBSan). Прибрано дрібні gcc-попередження в kosd.c.
+- Перевірено ✅: `make` без попереджень у kosd.c; `make test` без помилок ASan/UBSan, PNG: кирилиця, латиниця, «Ї/Й/Ґ», обрізання з «…», 3 значки, анімаційний кадр s=0.7. НЕ перевірено 🟡: живий запуск у kiosk-сесії (за правилами не запускали), реальні метадані playerctl, XF86AudioNext/Prev на залізі.
+
+## 2026-12-10 — OSD музика: острівок (Dynamic Island) при перемиканні треку [#149, agy]
+- `~/.config/SYSui/src/osd.cpp`: додано компактний верхній острівок (`island_window`, шар `megumin_osd_island`, по центру зверху з `exclusive_zone=0` і `margin-top=10`, щоб не наїжджати на topbar). Показує мініатюру обкладинки (`.island-art`, спільний кеш/async-завантаження з `.art-box`), назву, виконавця та іконку play/pause (`\U000F040A` / `\U000F03E4`).
+- Не дублює наявну плашку: при зміні треку (`last_track_key != title + "\n" + artist`), командах `island`/`track`/`next`/`prev` у `music.sock` або коли острівок уже відкритий — показується/оновлюється острівок, а нижня плашка `osd_window` ховається. При `play-pause` без зміни треку (коли острівок закритий) — класичний `osd_window`.
+- Анімація і стилі: CSS у `apply_css()` + `sysui::lightify_css()` + `live_css()` для обох; `hypr_request("[[BATCH]]keyword layerrule no_anim on ...;blur on ...;ignore_alpha 0.1 ...")`; поява через `sysui::pop_on_show(..., "sysui-pop-down")`, авто-зникання 2.5 с через `.mus-island-hiding` (180 мс) без блимання при повторному перемиканні.
+- Перевірено ✅: `build.sh osd_hub` без помилок і попереджень у `osd.cpp`; приховані скріншоти у `broadway` (`dark` і `light` `rc=0`, `osd_hub_5.png` — острівок відрендерився в обох темах); `build.sh --restart osd_hub` (PID 27664); симуляція `playerctl next` + `echo "island"`/`"show"` у `music.sock` (сокет приймає, процес стабільний).
+- 🟡 Візуальний вигляд на живому екрані Wayland із реальним плеєром (Spotify) не перевірено оком — чекає на власника (та `sync_from_system.sh` + commit/push від Claude).
+
 ## 2026-12-10 — settings.py поділено на модулі ignis/mgset/ [#141, Claude]
 - `~/.config/ignis/settings.py` (6315 рядків) → 113 рядків (імпорти, `from mgset.core import *`, `pick_ui_font`, `headless_apply`, `__main__`) + тека `ignis/mgset/` (17 файлів) за AUDIT_BIGFILES §1.2: theme, widgets, styles (`PIXEL_STYLES`/`PIXEL_STYLES_WP` — реєструвати стилі ТУТ), backend, input_dev, pickers, previews, cards, wallpapers, nav, pages_net/look/input/system/misc (mixin-и `Pages*Mixin`, kiosk-сторінка дослівно в pages_system), core (`MeguminSettings(Pages*Mixin…, QWidget)`).
 - Ланцюжок: кожен модуль робить `from mgset.<попередній> import *` і має `__all__` = усі імена (і `_приватні`). Код перенесено дослівно (скрипт `/tmp/split141.py`), бекап `/tmp/settings.py.bak141`.
@@ -281,3 +300,24 @@
 ### 2026-12-10 — GUI-інсталятор: нова головна + версія 6.6 [Claude]
 - `gui/mgos_installer.cpp`: головна — вертикальний список рядків (іконка, назва, «для кого», опис, час/знімок, стрілка); мітка «РЕКОМЕНДУЮ» залежно від того, чи є ~/.config/SYSui; підказка під заголовком; kioskOS окремо в «ДОДАТКОВО»; прибрано лічильники. Версія 6.5→6.6 (інсталятор, README, install-gui.sh, steps.sh, about_osd.cpp).
 - ✅ збірка, скріншот головної. about_osd перезібрано (бейдж 6.6); інші сторінки інсталятора не чіпав. ✅ закинуто на stable.
+
+## 2026-12-10 — OSD-фікси з публічної гілки fix/osd-bugs → stable
+- ✅ cherry-pick abab8c8b: osd.cpp (без shell, async curl, кеш 0700), mgos-kosd.c/kosd.c (SO_PASSCRED, гонки вимкнення, без popen). Kiosk-код змінено лише в джерелі kosd.c (без пересборки/демонів).
+- ✅ main/stable = 75a73a2c, тег mgos-20261210-2120; public stable оновлено.
+- 🟡 Бінарники НЕ перезібрані; osd.cpp не компілювався (нема gtk4-layer-shell у середовищі); mgos-kosd.c і kosd.c збираються без помилок.
+
+## 2026-12-10 — Порт Налаштувань на C++/Qt6 (~/.config/ignis/cpp), етап 0 [Claude]
+- ✅ каркас: CMake+Ninja, збірка без помилок, 29 сторінок рендеряться в build/shots (offscreen). Портовано main/theme/widgets/cards/backend/input_dev/nav/core; виправлено ~10 візуальних/логічних багів (порядок груп сайдбару, обрізання тексту, слайдер/Segmented/FadeStack тощо).
+- 🟡 Сторінки 1-3 — заглушки (#144-146); pickers/previews/wallpapers не портовано. Наживо в Hyprland не запускали. Python settings.py лишається робочим, запуск НЕ перемкнено.
+
+## 2026-12-10 — kiosk: затискання клавіш гучності/яскравості [Claude]
+- kiosk.conf (input): repeat_delay=300, repeat_rate=12 (було дефолтне 600/25; bindel/bindle уже були). Лише конфіг, без демонів.
+- 🟡 Наживо в kiosk-сесії не перевірено (зараз активна mgOS) — після входу в kiosk потримати Fn+яскравість/гучність.
+- Також: Налаштування C++ перенесено в ~/.config/SYSui/src/mgsettings, бінарник SYSui/bin/mgsettings; запуск за замовчуванням ще Python.
+
+## 2026-12-10 — kiosk kosd trk: лише музичні плеєри + обкладинка + Shift+F7/F8/F9 (#151) [Claude]
+- kosd.c (джерело правди — ~/.config/hyprland/kioskOS/osd/, бо sync system→repo перезаписує репо деплой-копією; репо-файли відкотилися → потрібен sync_from_system.sh): allowlist музичних плеєрів (spotify, mpd, strawberry, rhythmbox, cmus, deadbeef, amberol, lollypop, elisa, youtube-music, tauon…); перший музичний у `playerctl -l` береться через -p (firefox першим не заважає); не музичний — дія виконується, плашки немає. Зліва прев'ю обкладинки 28×28 із заокругленням (file:// або https через curl без shell, 3 с, 2 МБ, ~/.cache/kosd-art 0700, FNV-хеш URL, ≤20 файлів); без обкладинки — нота. Декод libpng/libjpeg (stb_image не завантажено: curl потребував підтвердження). bind/sendto-фікс не чіпали.
+- kiosk.conf (~/.config і репо): +SHIFT F9, SHIFT XF86AudioPlay/Next/Prev (F7/F8 уже були). Makefile +-lpng -ljpeg; kosd_test малює обкладинку.
+- ✅ make all/test без нових warning (лише старий kpow); PNG: ~/.config/hyprland/kioskOS/osd/kosd_test.png. 🟡 Живий `kosd trk toggle` і grim із плашкою не виконано (kosd поза allowlist воркера); artUrl spotify перевірено (https i.scdn.co). hyprctl reload не робився.
+- 2026-12-10 ✅ hyprland.conf: SUPER+SHIFT+U → C++ mgsettings (SUPER+U лишився python). Перевірено: вікно відкривається.
+- 2026-12-10 ✅ акцент зі шпалер: smart_accent (mgos-accent + sysui_common.h) більше не підсилює насиченість (було max(s,0.45) → яскравий колір, якого нема в палітрі); l затиснуто 0.40..0.70, поріг сірого 0.12. Перевірено на палітрі зі скріншоту: #91de87 ≈ світло-зелений свотч #99e090 (було #82d977). 🟡 Припущення: власник мав на увазі саме спотворення насиченості; build.sh --restart виконано, наживо на панелях не знімав.

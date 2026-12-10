@@ -417,7 +417,7 @@ inline std::string smart_wal_accent() {
         std::string hx = wal_color("--color" + std::to_string(i), "");
         if (!valid_hex(hx)) continue;
         C c{hx, 0, 0, 0}; detail::hex_hsl(hx, c.h, c.s, c.l);
-        if (c.s < 0.15 || c.l < 0.15 || c.l > 0.9) continue;   // сірі/майже чорні/білі — не акцент
+        if (c.s < 0.12 || c.l < 0.15 || c.l > 0.9) continue;   // сірі/майже чорні/білі — не акцент
         cs.push_back(c);
     }
     if (cs.empty()) return cache = wal_color("--color5", "#9929CF");
@@ -428,7 +428,7 @@ inline std::string smart_wal_accent() {
         double score = support + c.s - std::fabs(c.l - 0.55) * 1.2;
         if (score > bs) { bs = score; best = &c; }
     }
-    double l = std::clamp(best->l, 0.45, 0.66), sat = std::max(best->s, 0.45);
+    double l = std::clamp(best->l, 0.40, 0.70), sat = best->s;   // насиченість не підсилюємо — колір як у палітрі
     return cache = (l == best->l && sat == best->s) ? best->hex : detail::hsl_hex(best->h, sat, l);
 }
 
