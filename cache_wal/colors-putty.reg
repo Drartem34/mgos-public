@@ -1,26 +1,26 @@
 Windows Registry Editor Version 5.00
 
 [HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\wal]
-"Colour0"="193,193,197"  ; Default Foreground
-"Colour1"="193,193,197"  ; Default Bold Foreground
-"Colour2"="10,10,25"  ; Default Background
-"Colour3"="10,10,25"  ; Default Bold Background
-"Colour4"="10,10,25"  ; Cursor Text
-"Colour5"="193,193,197"  ; Cursor Color
-"Colour6"="10,10,25"  ; ANSI Black
-"Colour7"="89,89,110"  ; ANSI Black Bold
-"Colour8"="132,124,144"  ; ANSI Red
-"Colour9"="132,124,144"  ; ANSI Red Bold
-"Colour10"="124,130,147"  ; ANSI Green
-"Colour11"="124,130,147"  ; ANSI Green Bold
-"Colour12"="152,148,166"  ; ANSI Yellow
-"Colour13"="152,148,166"  ; ANSI Yellow Bold
-"Colour14"="180,180,207"  ; ANSI Blue
-"Colour15"="180,180,207"  ; ANSI Blue Bold
-"Colour16"="190,195,220"  ; ANSI Magenta
-"Colour17"="190,195,220"  ; ANSI Magenta Bold
-"Colour18"="203,211,235"  ; ANSI Cyan
-"Colour19"="203,211,235"  ; ANSI Cyan Bold
-"Colour20"="193,193,197"  ; ANSI White
-"Colour21"="193,193,197"  ; ANSI White Bold
+"Colour0"="195,195,199"  ; Default Foreground
+"Colour1"="195,195,199"  ; Default Bold Foreground
+"Colour2"="15,15,34"  ; Default Background
+"Colour3"="15,15,34"  ; Default Bold Background
+"Colour4"="15,15,34"  ; Cursor Text
+"Colour5"="195,195,199"  ; Cursor Color
+"Colour6"="15,15,34"  ; ANSI Black
+"Colour7"="94,94,115"  ; ANSI Black Bold
+"Colour8"="144,160,100"  ; ANSI Red
+"Colour9"="144,160,100"  ; ANSI Red Bold
+"Colour10"="45,83,161"  ; ANSI Green
+"Colour11"="45,83,161"  ; ANSI Green Bold
+"Colour12"="41,83,190"  ; ANSI Yellow
+"Colour13"="41,83,190"  ; ANSI Yellow Bold
+"Colour14"="87,108,150"  ; ANSI Blue
+"Colour15"="87,108,150"  ; ANSI Blue Bold
+"Colour16"="100,145,190"  ; ANSI Magenta
+"Colour17"="100,145,190"  ; ANSI Magenta Bold
+"Colour18"="95,155,230"  ; ANSI Cyan
+"Colour19"="95,155,230"  ; ANSI Cyan Bold
+"Colour20"="195,195,199"  ; ANSI White
+"Colour21"="195,195,199"  ; ANSI White Bold
 

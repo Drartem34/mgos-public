@@ -3,29 +3,29 @@
  *		https://github.com/threadreaper
  */
 
-.cm-s-nqqwal .CodeMirror-gutters { background: #0a0a19 !important; }
-.cm-s-nqqwal .CodeMirror-foldgutter-open, .CodeMirror-foldgutter-folded { color: #c1c1c5; }
-.cm-s-nqqwal .CodeMirror-cursor { border-left: 1px solid #c1c1c5; background-color: rgba(203,211,235,0.4)}
-.cm-s-nqqwal { background-color: #0a0a19; color: #c1c1c5; }
-.cm-s-nqqwal span.cm-builtin { color: #7C8293; font-weight: bold; }
-.cm-s-nqqwal span.cm-comment { color: #59596e; }
-.cm-s-nqqwal span.cm-keyword { color: #9894A6; font-weight: bold; }
-.cm-s-nqqwal span.cm-atom { color: #B4B4CF; }
-.cm-s-nqqwal span.cm-def { color: #BEC3DC; }
-.cm-s-nqqwal span.cm-variable { color: #CBD3EB; }
-.cm-s-nqqwal span.cm-variable-2 { color: #BEC3DC; }
-.cm-s-nqqwal span.cm-string { color: #7C8293; }
-.cm-s-nqqwal span.cm-string-2 { color: #7C8293; }
-.cm-s-nqqwal span.cm-number { color: #BEC3DC; }
-.cm-s-nqqwal span.cm-tag { color: #9894A6; }
-.cm-s-nqqwal span.cm-property { color: #CBD3EB; }
-.cm-s-nqqwal span.cm-attribute { color: #CBD3EB; }
-.cm-s-nqqwal span.cm-qualifier { color: #B4B4CF; }
-.cm-s-nqqwal span.cm-meta { color: #BEC3DC; }
-.cm-s-nqqwal span.cm-header { color: #9894A6; }
-.cm-s-nqqwal span.cm-operator { color: #9894A6; }
+.cm-s-nqqwal .CodeMirror-gutters { background: #0f0f22 !important; }
+.cm-s-nqqwal .CodeMirror-foldgutter-open, .CodeMirror-foldgutter-folded { color: #c3c3c7; }
+.cm-s-nqqwal .CodeMirror-cursor { border-left: 1px solid #c3c3c7; background-color: rgba(95,155,230,0.4)}
+.cm-s-nqqwal { background-color: #0f0f22; color: #c3c3c7; }
+.cm-s-nqqwal span.cm-builtin { color: #2D53A1; font-weight: bold; }
+.cm-s-nqqwal span.cm-comment { color: #5e5e73; }
+.cm-s-nqqwal span.cm-keyword { color: #2953BE; font-weight: bold; }
+.cm-s-nqqwal span.cm-atom { color: #576C96; }
+.cm-s-nqqwal span.cm-def { color: #6491BE; }
+.cm-s-nqqwal span.cm-variable { color: #5F9BE6; }
+.cm-s-nqqwal span.cm-variable-2 { color: #6491BE; }
+.cm-s-nqqwal span.cm-string { color: #2D53A1; }
+.cm-s-nqqwal span.cm-string-2 { color: #2D53A1; }
+.cm-s-nqqwal span.cm-number { color: #6491BE; }
+.cm-s-nqqwal span.cm-tag { color: #2953BE; }
+.cm-s-nqqwal span.cm-property { color: #5F9BE6; }
+.cm-s-nqqwal span.cm-attribute { color: #5F9BE6; }
+.cm-s-nqqwal span.cm-qualifier { color: #576C96; }
+.cm-s-nqqwal span.cm-meta { color: #6491BE; }
+.cm-s-nqqwal span.cm-header { color: #2953BE; }
+.cm-s-nqqwal span.cm-operator { color: #2953BE; }
 .cm-s-nqqwal span.CodeMirror-matchingbracket { box-sizing: border-box; background: transparent; border-bottom: 1px solid; }
 .cm-s-nqqwal span.CodeMirror-nonmatchingbracket { border-bottom: 1px solid; background: none; }
-.cm-s-nqqwal .CodeMirror-activeline-background { background: rgba(190,195,220,0.4); }
-.cm-s-nqqwal div.CodeMirror-selected { background: #9894A6; }
-.cm-s-nqqwal .CodeMirror-focused div.CodeMirror-selected { background: #0a0a19); }
+.cm-s-nqqwal .CodeMirror-activeline-background { background: rgba(100,145,190,0.4); }
+.cm-s-nqqwal div.CodeMirror-selected { background: #2953BE; }
+.cm-s-nqqwal .CodeMirror-focused div.CodeMirror-selected { background: #0f0f22); }

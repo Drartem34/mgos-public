@@ -1,29 +1,29 @@
 const char *colorname[] = {
 
   /* 8 normal colors */
-  [0] = "#0a0a19", /* black   */
-  [1] = "#847C90", /* red     */
-  [2] = "#7C8293", /* green   */
-  [3] = "#9894A6", /* yellow  */
-  [4] = "#B4B4CF", /* blue    */
-  [5] = "#BEC3DC", /* magenta */
-  [6] = "#CBD3EB", /* cyan    */
-  [7] = "#c1c1c5", /* white   */
+  [0] = "#0f0f22", /* black   */
+  [1] = "#90A064", /* red     */
+  [2] = "#2D53A1", /* green   */
+  [3] = "#2953BE", /* yellow  */
+  [4] = "#576C96", /* blue    */
+  [5] = "#6491BE", /* magenta */
+  [6] = "#5F9BE6", /* cyan    */
+  [7] = "#c3c3c7", /* white   */
 
   /* 8 bright colors */
-  [8]  = "#59596e",  /* black   */
-  [9]  = "#847C90",  /* red     */
-  [10] = "#7C8293", /* green   */
-  [11] = "#9894A6", /* yellow  */
-  [12] = "#B4B4CF", /* blue    */
-  [13] = "#BEC3DC", /* magenta */
-  [14] = "#CBD3EB", /* cyan    */
-  [15] = "#c1c1c5", /* white   */
+  [8]  = "#5e5e73",  /* black   */
+  [9]  = "#90A064",  /* red     */
+  [10] = "#2D53A1", /* green   */
+  [11] = "#2953BE", /* yellow  */
+  [12] = "#576C96", /* blue    */
+  [13] = "#6491BE", /* magenta */
+  [14] = "#5F9BE6", /* cyan    */
+  [15] = "#c3c3c7", /* white   */
 
   /* special colors */
-  [256] = "#0a0a19", /* background */
-  [257] = "#c1c1c5", /* foreground */
-  [258] = "#c1c1c5",     /* cursor */
+  [256] = "#0f0f22", /* background */
+  [257] = "#c3c3c7", /* foreground */
+  [258] = "#c3c3c7",     /* cursor */
 };
 
 /* Default colors (colorname index)
