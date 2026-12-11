@@ -47,7 +47,8 @@ extern char **environ;
 #define IN_MS 420
 #define OUT_MS 200
 
-enum { K_VOL, K_BRI, K_KBD, K_TRK };
+enum { K_VOL, K_BRI, K_KBD, K_TRK, K_MODE };
+#define IS_TXT(k) ((k) == K_TRK || (k) == K_MODE)   // плашка з текстом (трек / режим живлення)
 #define AS 28             // сторона квадрата обкладинки (пікселі)
 static char gtxt[232], gart[200]; static int txt_new;     // текст треку («назва — виконавець») і шлях до файла обкладинки
 static uint8_t art_px[AS * AS * 3]; static int art_ok;     // обкладинка, зменшена до AS×AS (RGB)
@@ -509,6 +510,7 @@ static uint32_t utf8_next(const char **ps) {
 }
 
 // рендерить рядок у tmask (TW×H, 8-біт покриття). Шрифт відкривається і закривається тут — нічого не кешується.
+static int txt_center;                                          // 1 — текст по центру області (плашка режиму)
 static void render_text(const char *txt) {
     memset(tmask, 0, sizeof tmask); memset(acc, 0, sizeof acc);
     static const char *fonts[] = { "/usr/share/fonts/apple-fonts/SF-Compact.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf", NULL };
@@ -527,7 +529,7 @@ static void render_text(const char *txt) {
         while (k > 0 && cp[k - 1] == ' ') k--;
         n = k; if (n < 200) { cp[n] = dots ? '.' : 0x2026; gi[n] = eg; adv[n] = ew / (dots ? 3 : 1); n++; if (dots) { for (int j = 0; j < 2 && n < 200; j++) { cp[n] = '.'; gi[n] = eg; adv[n] = adv[n - 1]; n++; } } }
     }
-    float x = 1.0f; const float id[6] = { 1, 0, 0, 1, 0, 0 };
+    float x = txt_center && tot < TW - 2 ? (TW - tot) / 2 : 1.0f; const float id[6] = { 1, 0, 0, 1, 0, 0 };
     for (int i = 0; i < n; i++) {
         gnp = gnc = 0;
         if (cp[i] != ' ' && load_glyph(&F, gi[i], id, 0) == 0) raster_glyph(sc, x, base);
@@ -592,9 +594,21 @@ static float trk_note(float x, float y) {
     return fmaxf(head, fmaxf(stem, flag));
 }
 
+static int do_mode(char *txt, size_t sz, int *lvl) {
+    char cur[32] = ""; char *get[] = {"powerprofilesctl", "get", NULL};
+    if (run_read(get, cur, sizeof cur)) return -1;
+    cur[strcspn(cur, "\n")] = 0;
+    const char *nxt = !strcmp(cur, "power-saver") ? "balanced" : !strcmp(cur, "balanced") ? "performance" : "power-saver";
+    char *set[] = {"powerprofilesctl", "set", (char *)nxt, NULL}; run_wait(set);
+    *lvl = !strcmp(nxt, "power-saver") ? 0 : !strcmp(nxt, "balanced") ? 1 : 2;
+    snprintf(txt, sz, "Режим: %s", *lvl == 0 ? "Економ" : *lvl == 1 ? "Збалансований" : "Продуктивний");
+    gart[0] = 0;
+    return 0;
+}
+
 static void draw(uint32_t *px, int kind, int pct, int muted, float s) {
     float lvl = muted ? 0 : pct / 100.0f; if (lvl > 1) lvl = 1;
-    const int bwk = kind == K_TRK ? BWT : BWV, LW = bwk + 2 * FIL, ox = (W - LW) / 2;   // тіло плашки по центру буфера
+    const int bwk = IS_TXT(kind) ? BWT : BWV, LW = bwk + 2 * FIL, ox = (W - LW) / 2;   // тіло плашки по центру буфера
     const float tx0 = FIL + 40, tx1 = FIL + bwk - 20, ty = 17.0f, th = 3.2f;  // доріжка
     const float ix = FIL + 22, iy = 17.0f;                                    // значок
     memset(px, 0, (size_t)W * H * 4);
@@ -613,8 +627,8 @@ static void draw(uint32_t *px, int kind, int pct, int muted, float s) {
             if (fx > xr && fx < xr + fr && fy < fr) a = fmaxf(a, clampf(sqrtf((fx - xr - fr) * (fx - xr - fr) + (fy - fr) * (fy - fr)) - fr + 0.5f, 0, 1));
         }
         float g = 0;
-        if (ca > 0 && kind == K_TRK) {
-            float v = art_ok ? 0 : trk_note(fx - ix, fy - iy), t = 0; int tx = x - (int)TX0;
+        if (ca > 0 && IS_TXT(kind)) {
+            float v = kind == K_MODE || art_ok ? 0 : trk_note(fx - ix, fy - iy), t = 0; int tx = x - (int)TX0;
             if (tx >= 0 && tx < TW) t = tmask[y * TW + tx] / 255.0f;
             g = fmaxf(v, t) * ca;
         } else if (ca > 0) {
@@ -633,6 +647,17 @@ static void draw(uint32_t *px, int kind, int pct, int muted, float s) {
                 float m = cov(sd_rbox(fx, fy, ix, iy, AS / 2.0f, AS / 2.0f, 6.0f)) * ca;
                 const uint8_t *p = art_px + (ay * AS + ax) * 3;
                 cr = (uint32_t)(p[0] * m * al / 255 + 0.5f); cg = (uint32_t)(p[1] * m * al / 255 + 0.5f); cb = (uint32_t)(p[2] * m * al / 255 + 0.5f);
+            }
+        }
+        if (ca > 0 && kind == K_MODE) {                                       // 3 кружки: економ — 3 сірі, баланс — 2 білі + сірий, продуктивний — 3 червоні
+            for (int i = 0; i < 3; i++) {
+                float cv = cov(sqrtf((fx - ix - 8.0f * (i - 1)) * (fx - ix - 8.0f * (i - 1)) + (fy - iy) * (fy - iy)) - 3.2f) * ca;
+                if (cv <= 0) continue;
+                int r_, g_, b_;
+                if (pct >= 2) { r_ = 255; g_ = 69; b_ = 58; }
+                else if (pct == 1 && i < 2) { r_ = g_ = b_ = 255; }
+                else { r_ = g_ = b_ = 110; }
+                cr = (uint32_t)(r_ * cv * al / 255 + 0.5f); cg = (uint32_t)(g_ * cv * al / 255 + 0.5f); cb = (uint32_t)(b_ * cv * al / 255 + 0.5f);
             }
         }
         px[y * W + ox + x] = (al << 24) | (cr << 16) | (cg << 8) | cb;
@@ -690,8 +715,8 @@ static int recv_msgs(int us, int *kk, int *pp, int *mm) {
         memcpy(&cr, CMSG_DATA(c), sizeof cr);
         if (cr.uid != getuid()) continue;
         b[r] = 0; int k, p, m, nn = 0;
-        if (sscanf(b, "%d %d %d%n", &k, &p, &m, &nn) < 3 || k < K_VOL || k > K_TRK) continue;
-        if (k == K_TRK) { const char *t = b + nn; if (*t == ' ') t++;
+        if (sscanf(b, "%d %d %d%n", &k, &p, &m, &nn) < 3 || k < K_VOL || k > K_MODE) continue;
+        if (IS_TXT(k)) { const char *t = b + nn; if (*t == ' ') t++;
             char *ta = strchr(t, '\t'); if (ta) *ta++ = 0;
             snprintf(gtxt, sizeof gtxt, "%s", t); snprintf(gart, sizeof gart, "%s", ta ? ta : ""); txt_new = 1; }
         *kk = k; *pp = p < 0 ? 0 : p > 100 ? 100 : p; *mm = !!m; got++;
@@ -701,16 +726,17 @@ static int recv_msgs(int us, int *kk, int *pp, int *mm) {
 
 int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "kosd vol|bri|kbd|trk дія\n"); return 2; }
-    int kind = !strcmp(argv[1], "vol") ? K_VOL : !strcmp(argv[1], "bri") ? K_BRI : !strcmp(argv[1], "kbd") ? K_KBD : !strcmp(argv[1], "trk") ? K_TRK : -1;
+    int kind = !strcmp(argv[1], "vol") ? K_VOL : !strcmp(argv[1], "bri") ? K_BRI : !strcmp(argv[1], "kbd") ? K_KBD : !strcmp(argv[1], "trk") ? K_TRK : !strcmp(argv[1], "mode") ? K_MODE : -1;
     if (kind < 0) return 2;
     int pct, muted = 0;
     if (kind == K_TRK) { if (do_trk(argv[2], &pct, gtxt, sizeof gtxt)) return 1; txt_new = 1; }
+    else if (kind == K_MODE) { if (do_mode(gtxt, sizeof gtxt, &pct)) return 1; txt_new = 1; }
     else if (do_action(kind, argv[2], &pct, &muted)) return 1;
 
     // вже є екземпляр → передаємо йому значення
     struct sockaddr_un sa; int sl = abstract_addr(&sa);
     int us = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0); if (us < 0) return 1;
-    char msg[560]; int ml = snprintf(msg, sizeof msg, "%d %d %d%s%s\t%s", kind, pct, muted, kind == K_TRK ? " " : "", kind == K_TRK ? gtxt : "", kind == K_TRK ? gart : "");
+    char msg[560]; int ml = snprintf(msg, sizeof msg, "%d %d %d%s%s\t%s", kind, pct, muted, IS_TXT(kind) ? " " : "", IS_TXT(kind) ? gtxt : "", IS_TXT(kind) ? gart : "");
     if (ml >= (int)sizeof msg) ml = sizeof msg - 1;
     // або передаємо значення живому екземпляру, або стаємо ним самі. Якщо хтось інший саме зайняв адресу
     // (або старий екземпляр саме закривається) — пробуємо ще раз, а не губимо натискання.
@@ -786,7 +812,7 @@ int main(int argc, char **argv) {
         if (dirty && frame_ready) {                                // малюємо лише коли композитор готовий до кадру
             if (busy[cur]) cur ^= 1;
             if (!busy[cur]) {
-                if (txt_new && kk == K_TRK) { render_text(gtxt); art_load(gart); txt_new = 0; }   // шрифт відкривається лише тут
+                if (txt_new && IS_TXT(kk)) { txt_center = kk == K_MODE; render_text(gtxt); art_load(gart); txt_new = 0; }   // шрифт відкривається лише тут
                 draw(pix[cur], kk, pp, mm, vis); wl_surface_attach(surf, buf[cur], 0, 0); wl_surface_damage_buffer(surf, 0, 0, W, H); busy[cur] = 1; dirty = 0;
                 fcb = wl_surface_frame(surf); wl_callback_add_listener(fcb, &fr_l, NULL); frame_ready = 0;
                 wl_surface_commit(surf);

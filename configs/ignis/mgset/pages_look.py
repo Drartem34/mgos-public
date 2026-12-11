@@ -188,6 +188,8 @@ class PagesLookMixin:
             SettingRow("", "", "Перегенерувати", "Заново зібрати відео з відеошпалерів (хвилини роботи CPU, лише коли натиснете)",
                        on_click=self.ascii_regen),
         ]))
+        self.section(lay, "Шпалери kiosk")
+        lay.addWidget(self.create_card(self.kiosk_wall_rows()))
         return page
 
     def apply_ascii_wallpaper(self, sid):

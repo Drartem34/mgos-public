@@ -1,3 +1,4 @@
+kitty|kitty|kitty
 megumin-settings|preferences-system|sh
 org.gnome.nautilus|org.gnome.nautilus|nautilus
 com.megumin.installer|com.megumin.installer|"/home/doki/.local/share/mgos/recovery/install-gui.sh"

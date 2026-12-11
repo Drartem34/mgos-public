@@ -315,6 +315,36 @@ class PagesSystemMixin:
                 pass
         return MeguminSwitch("kiosk_emergency", f.exists(), set_)
 
+    # --- Шпалери kiosk (спільно для сторінок Kiosk і «Символи») ---
+    KWENV = Path.home() / ".config" / "kioskOS" / "wallpaper.env"
+    def _kw_get(self):
+        d = {"MODE": "none", "PAUSE_COVERED": "1", "PAUSE_BATTERY": "1", "ECO": "1", "HOT_C": "75"}
+        try:
+            for ln in self.KWENV.read_text().splitlines():
+                if "=" in ln: k, v = ln.split("=", 1); d[k.strip()] = v.strip()
+        except OSError: pass
+        return d
+    def _kw_set(self, **kw):
+        d = self._kw_get(); d.update({k: str(v) for k, v in kw.items()})
+        try:
+            self.KWENV.parent.mkdir(parents=True, exist_ok=True)
+            self.KWENV.write_text("".join("%s=%s\n" % kv for kv in d.items()))
+            subprocess.Popen([str(Path.home() / ".config/hyprland/kioskOS/kiosk-wall.sh")])
+        except OSError: pass
+    def kiosk_wall_rows(self):
+        d = self._kw_get()
+        sw = lambda key, env: MeguminSwitch(key, d[env] == "1", lambda _k, on: self._kw_set(**{env: 1 if on else 0}))
+        return [
+            SettingRow("", "", "Шпалери kiosk", "«Символи» (рекомендовано) — статичний кадр через swaybg, ≈0 CPU і без нагріву. «Анімовані» — відео 960×540 (mpvpaper): кожен кадр будить CPU/GPU, від батареї ≈+4…5 Вт в еко-режимі (1080p 6 к/с було +15 Вт). «Без шпалер» — чорний фон",
+                       control=SegmentedSelector("kiosk_wall", [("none", "Без шпалер"), ("symbols", "Символи"), ("symbols_anim", "Символи (анімовані)")], d["MODE"], lambda _k, v: self._kw_set(MODE=v))),
+            SettingRow("", "", "Еко-анімація (3 к/с)", "Вдвічі менше кадрів і нагріву; вимкнено — 6 к/с", sw("kiosk_wp_eco", "ECO")),
+            SettingRow("", "", "Пауза відео-шпалер", "Коли відкрите вікно на весь екран", sw("kiosk_wp_pause_fs", "PAUSE_COVERED")),
+            SettingRow("", "", "Пауза на батареї", "Від батареї анімація стоїть кадром (перевіряється при перемиканні вікон/столів, без фонового опитування)",
+                       sw("kiosk_wp_pause_bat", "PAUSE_BATTERY")),
+            SettingRow("", "", "Пауза при перегріві", "CPU ≥75 °C — анімація стоїть кадром, оживає нижче 65 °C (перевірка на подіях вікон)",
+                       MeguminSwitch("kiosk_wp_hot", d["HOT_C"] != "0", lambda _k, on: self._kw_set(HOT_C=75 if on else 0))),
+        ]
+
     def create_kiosk_page(self):
         page, lay = self.page_base("kiosk")
         self.hero(lay, "kiosk", "Налаштування режиму kiosk: індикатори на панелі, плашки гучності й світла, графік відключень. Зміни панелі діють після перезапуску kiosk.")
@@ -340,11 +370,8 @@ class PagesSystemMixin:
             SettingRow("", "", "Графік відключень (запасний)", "Відкрити ~/.config/kioskOS/outages.conf — ручний графік, якщо Yasno недоступний",
                        on_click=lambda: subprocess.Popen(["xdg-open", str(home / ".config/kioskOS/outages.conf")])),
         ]))
-        self.section(lay, "Шпалери «Символи»")
-        lay.addWidget(self.create_card([
-            SettingRow("", "", "Готові файли для kiosk", "Статичні кадри (без фонових процесів): ~/.local/share/mgos/ascii_walls/*_kiosk_*.png — kiosk їх лише відкриває, нічого не запускає",
-                       on_click=lambda: subprocess.Popen(["xdg-open", str(Path.home() / ".local/share/mgos/ascii_walls")])),
-        ]))
+        self.section(lay, "Шпалери kiosk")
+        lay.addWidget(self.create_card(self.kiosk_wall_rows()))
         self.section(lay, "Плашки kosd")
         lay.addWidget(self.create_card([
             SettingRow("", "", "Тест: гучність", "Плашка гучності kiosk (гучність повертається на місце)",
