@@ -49,6 +49,11 @@ def accent():
     return QColor(ACCENT[0])
 
 
+def text2_aa():
+    """Другорядний текст з контрастом WCAG AA (у світлій темі #86868b на білому — лише 3.6:1)."""
+    return T["text2"] if T["text"] == DARK["text"] else "#6e6e73"
+
+
 def tint(c, a):
     c = QColor(c)
     c.setAlpha(a)
@@ -72,6 +77,12 @@ def build_qss():
     QLabel[role="sidegroup"] {{ font-size: 11px; font-weight: 700; color: {t['text2']}; padding-left: 10px; }}
     QLabel[role="chev"] {{ font-family: "{ICON_FONT}"; font-size: 13px; color: {t['text2']}; }}
     QLabel[role="tick"] {{ font-size: 10px; color: {t['text2']}; }}
+    QLabel[role="s_title"] {{ font-size: 24px; font-weight: 700; }}
+    QLabel[role="s_head"] {{ font-size: 19px; font-weight: 700; }}
+    QLabel[role="s_body"] {{ font-size: 16px; }}
+    QLabel[role="s_row"] {{ font-size: 16px; font-weight: 600; }}
+    QLabel[role="s_desc"] {{ font-size: 14px; color: {text2_aa()}; }}
+    QLabel[role="s_mono"] {{ font-size: 13px; color: {text2_aa()}; }}
     QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
     QScrollBar:vertical {{ width: 9px; background: transparent; margin: 3px 2px; }}
     QScrollBar::handle:vertical {{ background: {tint(t['text'], 60).name(QColor.NameFormat.HexArgb)}; border-radius: 3px; min-height: 30px; }}

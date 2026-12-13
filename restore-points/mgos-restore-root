@@ -1,0 +1,548 @@
+#!/usr/bin/python3 -I
+# mgOS — точки відновлення (#170). ROOT-помічник. Встановлюється в /usr/local/sbin/mgos-restore-root (root:root 0755).
+#
+# Схема диска (перевірено 2026-12-13): btrfs, корінь = підтом @, /home = @home, /var/cache=@cache, /var/log=@log;
+# /boot лежить УСЕРЕДИНІ @ (ядро+initramfs+мікрокод потрапляють у знімок), /boot/efi — окремий vfat (лише GRUB.efi).
+#
+# Точка = каталог у корені ФС (subvolid=5): @mgos-restore/mgos-restore-<YYYYmmdd-HHMMSS>-<auto|manual|safety>/
+#     root/          read-only знімок @ (програми, /etc, ядро, initramfs, мікрокод)
+#     home/          read-only підтом з reflink-копією налаштувань користувача (без кешів/ігор/завантажень)
+#     efi/           копія /boot/efi/EFI (без Microsoft) — лише для ручного відновлення
+#     manifest.json  назва, примітка, ядро, пакети, git-хеш mgOS, розміри
+# Відкат: mv @ -> @mgos-restore-replaced-<ts>; snapshot root -> @ (rw); налаштування home — при наступному старті
+#         (mgos-restore-boot.service, до входу користувача); перезавантаження.
+# НІКОЛИ не чіпає підтоми без префікса mgos-restore (крім перейменування @ під час відкату, який робить лише root із паролем).
+import os, sys, json, time, re, subprocess, shutil, fcntl, datetime
+
+VERSION = 1
+CONF_FILE = "/etc/mgos-restore.conf"           # {"user": "doki"} — пише інсталятор
+STATE_DIR = "/var/lib/mgos-restore"            # index.json для GUI (0644)
+LOG_FILE = "/var/log/mgos-restore.log"         # @log — НЕ відкочується разом з @
+LOCK_FILE = "/run/mgos-restore.lock"
+TOP_MNT = "/run/mgos-restore/top"
+POINTS = "@mgos-restore"
+ID_RE = re.compile(r"^mgos-restore-\d{8}-\d{6}-(auto|manual|safety)$")
+REPL_RE = re.compile(r"^@mgos-restore-replaced-\d{8}-\d{6}$")
+DEFAULTS = {"auto": True, "keep_auto": 6, "keep_manual": 3, "keep_safety": 2, "min_free_gb": 20, "min_free_pct": 15,
+            "auto_interval_days": 25}
+
+# ---- що з домашньої теки зберігається (лише налаштування; reflink — майже не займає місця) ----
+HOME_DIRS = [".config", ".local/bin", ".local/share/mgos", ".local/share/applications", ".local/share/icons",
+             ".local/share/fonts", ".local/share/themes", ".local/share/ignis", ".local/share/claude-ceo"]
+EXCL_CHILD = {   # великі/кешові підтеки, які НЕ зберігаються
+    ".config": {"google-chrome", "chromium", "BraveSoftware", "vesktop", "discord", "Electron", "Code", "Antigravity IDE",
+                "spicetify", "spotify", "QuickShellTelegramBot", "unity3d", "Slack", "obs-studio", "pulse", "cache"},
+    ".local/share/mgos": {"recovery", "installer", "rollback", "restore-points", "restore-test", "Trash", "monitor"},
+    ".local/share/claude-ceo": {"logs"},
+}
+EXCL_PREFIX = {".local/share/mgos": ("kernel-",)}
+DOT_SKIP = {".ssh", ".gnupg", ".bash_history", ".zsh_history", ".python_history", ".lesshst", ".viminfo",
+            ".Xauthority", ".ICEauthority", ".wget-hsts", ".sudo_as_admin_successful"}
+DOT_MAX = 4 * 1024 * 1024
+
+TEST = os.geteuid() != 0 and bool(os.environ.get("MGOS_RESTORE_TEST_TOP"))   # тест без root на власному підтомі
+
+
+def now_id():
+    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def log(msg):
+    line = "%s %s\n" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg)
+    try:
+        path = os.path.join(os.environ["MGOS_RESTORE_TEST_TOP"], "restore-root.log") if TEST else LOG_FILE
+        with open(path, "a") as f:
+            f.write(line)
+    except Exception:
+        pass
+
+
+def out(obj, code=0):
+    print(json.dumps(obj, ensure_ascii=False))
+    sys.stdout.flush()
+    sys.exit(code)
+
+
+def progress(pct, text):
+    print(json.dumps({"progress": pct, "text": text}, ensure_ascii=False))
+    sys.stdout.flush()
+
+
+def run(cmd, check=True, **kw):
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kw)
+    if check and r.returncode != 0:
+        raise RuntimeError("%s: %s" % (" ".join(cmd[:4]), (r.stderr or r.stdout).strip()[:400]))
+    return r
+
+
+def conf():
+    c = {"user": "doki"}
+    try:
+        c.update(json.load(open(CONF_FILE)))
+    except Exception:
+        pass
+    if TEST:
+        c["user"] = os.environ.get("USER", "doki")
+    return c
+
+
+def user_home(user):
+    if TEST:
+        return os.environ["MGOS_RESTORE_TEST_HOME"]
+    import pwd
+    return pwd.getpwnam(user).pw_dir
+
+
+def settings(home):
+    s = dict(DEFAULTS)
+    try:
+        raw = json.load(open(os.path.join(home, ".config/megumin-os/restore.json")))
+        for k, v in raw.items():
+            if k in DEFAULTS and type(v) is type(DEFAULTS[k]):
+                s[k] = v
+    except Exception:
+        pass
+    for k in ("keep_auto", "keep_manual", "keep_safety"):
+        s[k] = max(1, min(int(s[k]), 50))
+    return s
+
+
+# ---------- корінь ФС (subvolid=5) ----------
+class Top:
+    def __enter__(self):
+        if TEST:
+            self.path = os.environ["MGOS_RESTORE_TEST_TOP"]
+            self.mounted = False
+            return self
+        os.makedirs(TOP_MNT, mode=0o700, exist_ok=True)
+        r = run(["findmnt", "-no", "UUID,FSTYPE", "/"])
+        uuid, fstype = r.stdout.split()
+        if fstype != "btrfs":
+            raise RuntimeError("корінь не btrfs")
+        self.uuid = uuid
+        if run(["mountpoint", "-q", TOP_MNT], check=False).returncode != 0:
+            run(["mount", "-o", "subvolid=5,noatime", "UUID=" + uuid, TOP_MNT])
+            self.mounted = True
+        else:
+            self.mounted = False
+        self.path = TOP_MNT
+        if not os.path.isdir(os.path.join(self.path, "@")):
+            raise RuntimeError("не знайдено підтом @ у корені ФС — розкладка не та, нічого не роблю")
+        return self
+
+    def __exit__(self, *a):
+        if self.mounted:
+            run(["umount", TOP_MNT], check=False)
+
+
+def points_dir(top):
+    d = os.path.join(top.path, POINTS)
+    os.makedirs(d, mode=0o755, exist_ok=True)
+    return d
+
+
+def read_manifest(pdir):
+    try:
+        return json.load(open(os.path.join(pdir, "manifest.json")))
+    except Exception:
+        return None
+
+
+def write_manifest(pdir, m):
+    tmp = os.path.join(pdir, ".manifest.tmp")
+    with open(tmp, "w") as f:
+        json.dump(m, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, os.path.join(pdir, "manifest.json"))
+
+
+def all_points(top):
+    d = points_dir(top)
+    res = []
+    for n in sorted(os.listdir(d)):
+        if not ID_RE.match(n):
+            continue
+        m = read_manifest(os.path.join(d, n)) or {"id": n, "kind": n.rsplit("-", 1)[1], "name": "(без опису)", "broken": True}
+        m["complete"] = os.path.isdir(os.path.join(d, n, "root")) and not m.get("broken")
+        res.append(m)
+    return res
+
+
+def replaced(top):
+    return sorted(n for n in os.listdir(top.path) if REPL_RE.match(n))
+
+
+def write_index(top, extra=None):
+    pts = all_points(top)
+    idx = {"version": VERSION, "updated": int(time.time()), "points": pts, "replaced": replaced(top)}
+    pend = os.path.join(points_dir(top), "pending-home.json")
+    if os.path.exists(pend):
+        try: idx["pending"] = json.load(open(pend))
+        except Exception: idx["pending"] = {"id": "?"}
+    if extra: idx.update(extra)
+    sd = os.path.join(top.path, "state") if TEST else STATE_DIR
+    os.makedirs(sd, mode=0o755, exist_ok=True)
+    tmp = os.path.join(sd, ".index.tmp")
+    with open(tmp, "w") as f:
+        json.dump(idx, f, ensure_ascii=False, indent=1)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, os.path.join(sd, "index.json"))
+    return idx
+
+
+def free_space():
+    st = os.statvfs("/")
+    free = st.f_bavail * st.f_frsize
+    total = st.f_blocks * st.f_frsize
+    return free, total
+
+
+def low_space(s):
+    free, total = free_space()
+    return free < s["min_free_gb"] * 1024 ** 3 or free * 100 < total * s["min_free_pct"], free, total
+
+
+# ---------- створення ----------
+def copy_home(home, dst):
+    """reflink-копія налаштувань у dst (підтом). Повертає список збережених відносних шляхів."""
+    items = []
+    for d in HOME_DIRS:
+        src = os.path.join(home, d)
+        if not os.path.isdir(src) or os.path.islink(src):
+            continue
+        excl = EXCL_CHILD.get(d, set())
+        pref = EXCL_PREFIX.get(d, ())
+        os.makedirs(os.path.join(dst, d), exist_ok=True)
+        for n in sorted(os.listdir(src)):
+            if n in excl or n.startswith(pref) or n.endswith((".apk", ".iso", ".img")):
+                continue
+            items.append(os.path.join(d, n))
+    for n in sorted(os.listdir(home)):
+        p = os.path.join(home, n)
+        if n.startswith(".") and n not in DOT_SKIP and os.path.isfile(p) and not os.path.islink(p) \
+                and os.path.getsize(p) <= DOT_MAX:
+            items.append(n)
+    saved = []
+    for rel in items:
+        s, t = os.path.join(home, rel), os.path.join(dst, rel)
+        r = run(["cp", "-a", "--reflink=auto", "--no-preserve=links", s, t], check=False)
+        if r.returncode == 0:
+            saved.append(rel)
+        else:   # окремий збійний файл (сокет, без прав) не зупиняє точку
+            saved.append(rel)
+            log("попередження копії %s: %s" % (rel, r.stderr.strip()[:200]))
+    return saved
+
+
+def gather_info(home):
+    info = {"kernel_running": os.uname().release}
+    r = run(["pacman", "-Q", "linux"], check=False)
+    info["kernel_pkg"] = r.stdout.strip()
+    info["pkgs_explicit"] = run(["pacman", "-Qqe"], check=False).stdout
+    info["pkgs_foreign"] = run(["pacman", "-Qqm"], check=False).stdout
+    repo = os.path.join(home, ".local/share/mgos/recovery")
+    g = run(["git", "-c", "safe.directory=*", "-C", repo, "rev-parse", "--short", "HEAD"], check=False)
+    info["mgos_git"] = g.stdout.strip() if g.returncode == 0 else ""
+    b = run(["git", "-c", "safe.directory=*", "-C", repo, "rev-parse", "--abbrev-ref", "HEAD"], check=False)
+    info["mgos_branch"] = b.stdout.strip() if b.returncode == 0 else ""
+    try:
+        info["mgos_version"] = open(os.path.join(home, ".config/megumin-os/VERSION")).read().strip()
+    except Exception:
+        info["mgos_version"] = ""
+    boot = []
+    for n in sorted(os.listdir("/boot")):
+        if n.startswith(("vmlinuz", "initramfs", "intel-ucode", "amd-ucode")):
+            boot.append({"file": n, "size": os.path.getsize(os.path.join("/boot", n))})
+    info["boot_files"] = boot
+    return info
+
+
+def create(kind, name, note, force=False):
+    c = conf(); home = user_home(c["user"]); s = settings(home)
+    if kind == "auto" and not s["auto"]:
+        log("auto: вимкнено в налаштуваннях — пропуск")
+        out({"ok": True, "skipped": "disabled"})
+    low, free, total = low_space(s)
+    if low and not force:
+        msg = "Мало вільного місця (%.1f ГБ з %.0f ГБ) — точку не створено" % (free / 1024 ** 3, total / 1024 ** 3)
+        log(kind + ": " + msg)
+        with Top() as top:
+            write_index(top, {"last_skip": {"time": int(time.time()), "reason": "low_space", "free": free}})
+        out({"ok": False, "error": msg, "low_space": True}, 3 if kind != "auto" else 0)
+    with Top() as top:
+        pts = all_points(top)
+        if kind == "auto":
+            last = max([p.get("created", 0) for p in pts if p.get("kind") == "auto"] or [0])
+            if time.time() - last < s["auto_interval_days"] * 86400:
+                log("auto: остання автоточка свіжа — пропуск")
+                write_index(top)
+                out({"ok": True, "skipped": "recent"})
+        pid = "mgos-restore-%s-%s" % (now_id(), kind)
+        pdir = os.path.join(points_dir(top), pid)
+        os.mkdir(pdir, 0o755)
+        t0 = time.time()
+        m = {"id": pid, "kind": kind, "name": name or {"auto": "Щомісячна точка", "manual": "Точка відновлення",
+                                                        "safety": "Страхова перед відкатом"}[kind],
+             "note": note or "", "created": int(t0), "host": os.uname().nodename, "broken": True, "version": VERSION}
+        write_manifest(pdir, m)
+        try:
+            progress(10, "Зберігаю систему і програми…")
+            run(["btrfs", "subvolume", "snapshot", "-r", os.path.join(top.path, "@"), os.path.join(pdir, "root")])
+            progress(40, "Зберігаю ваші налаштування…")
+            hdst = os.path.join(pdir, "home")
+            run(["btrfs", "subvolume", "create", hdst])
+            m["home_items"] = copy_home(home, hdst)
+            m["home_user"] = c["user"]
+            run(["btrfs", "property", "set", "-ts", hdst, "ro", "true"])
+            progress(70, "Зберігаю завантажувач і список програм…")
+            info = gather_info(home)
+            with open(os.path.join(pdir, "packages-explicit.txt"), "w") as f: f.write(info.pop("pkgs_explicit"))
+            with open(os.path.join(pdir, "packages-foreign.txt"), "w") as f: f.write(info.pop("pkgs_foreign"))
+            m.update(info)
+            m["packages"] = sum(1 for _ in open(os.path.join(pdir, "packages-explicit.txt")))
+            efi = "/boot/efi/EFI"
+            if not TEST and os.path.isdir(efi):
+                os.makedirs(os.path.join(pdir, "efi"), exist_ok=True)
+                for n in os.listdir(efi):
+                    if n.lower() != "microsoft":
+                        run(["cp", "-a", os.path.join(efi, n), os.path.join(pdir, "efi", n)], check=False)
+            m["broken"] = False
+            m["seconds"] = round(time.time() - t0, 1)
+            write_manifest(pdir, m)
+            progress(85, "Рахую місце…")
+            sizes(top, [pid])
+            m = read_manifest(pdir)
+            log("створено %s (%s) «%s» за %.1f с" % (pid, kind, m["name"], m["seconds"]))
+        except Exception as e:
+            log("ПОМИЛКА створення %s: %s" % (pid, e))
+            m["error"] = str(e)
+            write_manifest(pdir, m)
+            write_index(top)
+            out({"ok": False, "error": "Не вдалося створити точку: %s" % e, "id": pid}, 2)
+        pruned = prune(top, s) if kind in ("auto", "safety") else []
+        if not TEST:
+            update_grub()
+        write_index(top)
+        return {"ok": True, "id": pid, "point": m, "pruned": pruned, "low_space_forced": bool(low)}
+
+
+def sizes(top, ids=None):
+    """Розмір точки: exclusive = скільки звільниться при видаленні; total = скільки «бачить» точка."""
+    d = points_dir(top)
+    for n in sorted(os.listdir(d)):
+        if not ID_RE.match(n) or (ids and n not in ids):
+            continue
+        pdir = os.path.join(d, n)
+        m = read_manifest(pdir)
+        if not m:
+            continue
+        sz = {}
+        for part in ("root", "home"):
+            p = os.path.join(pdir, part)
+            if not os.path.isdir(p):
+                continue
+            r = run(["btrfs", "filesystem", "du", "-s", "--raw", p], check=False)
+            rows = [l.split() for l in r.stdout.splitlines()[1:] if l.strip()]
+            if rows and len(rows[-1]) >= 3:
+                sz[part] = {"total": int(rows[-1][0]), "exclusive": int(rows[-1][1])}
+        m["sizes"] = sz
+        m["size_exclusive"] = sum(v["exclusive"] for v in sz.values())
+        m["size_total"] = sum(v["total"] for v in sz.values())
+        m["sizes_at"] = int(time.time())
+        write_manifest(pdir, m)
+
+
+def delete_point(top, pid):
+    if not ID_RE.match(pid):
+        raise RuntimeError("чужа або неправильна назва: %s" % pid)
+    pdir = os.path.join(points_dir(top), pid)
+    if not os.path.isdir(pdir):
+        raise RuntimeError("точки немає: %s" % pid)
+    for part in ("root", "home"):
+        p = os.path.join(pdir, part)
+        if os.path.isdir(p):
+            run(["btrfs", "subvolume", "delete", p])
+    shutil.rmtree(pdir)
+    log("видалено %s" % pid)
+
+
+def prune(top, s):
+    pts = [p for p in all_points(top)]
+    gone = []
+    for kind, keep in (("auto", s["keep_auto"]), ("safety", s["keep_safety"])):
+        ks = sorted([p for p in pts if p.get("kind") == kind], key=lambda p: p.get("created", 0))
+        for p in ks[:max(0, len(ks) - keep)]:
+            try:
+                delete_point(top, p["id"]); gone.append(p["id"])
+            except Exception as e:
+                log("prune: %s" % e)
+    # старі замінені @ (після відкату) — лишаємо найновіший
+    for n in replaced(top)[:-1]:
+        try:
+            run(["btrfs", "subvolume", "delete", os.path.join(top.path, n)]); gone.append(n); log("видалено " + n)
+        except Exception as e:
+            log("prune: %s" % e)
+    return gone
+
+
+def update_grub():
+    """Оновити меню GRUB (пункт «mgOS restore points»), лише якщо генератор встановлено."""
+    if os.path.exists("/etc/grub.d/41_mgos_restore") and os.access("/etc/grub.d/41_mgos_restore", os.X_OK) \
+            and shutil.which("grub-mkconfig"):
+        r = run(["grub-mkconfig", "-o", "/boot/grub/grub.cfg"], check=False)
+        log("grub-mkconfig: rc=%d" % r.returncode)
+
+
+# ---------- відкат ----------
+def rollback(pid, dry=False, assume_yes=False):
+    if not TEST and os.environ.get("PKEXEC_UID"):
+        out({"ok": False, "error": "Відкат лише через sudo з паролем (не через pkexec)"}, 4)
+    if not ID_RE.match(pid):
+        out({"ok": False, "error": "неправильна назва точки"}, 2)
+    with Top() as top:
+        pdir = os.path.join(points_dir(top), pid)
+        m = read_manifest(pdir)
+        if not m or m.get("broken") or not os.path.isdir(os.path.join(pdir, "root")):
+            out({"ok": False, "error": "Точка неповна або відсутня — відкат неможливий"}, 2)
+        kfiles = [n for n in os.listdir(os.path.join(pdir, "root", "boot")) if n.startswith("vmlinuz")]
+        plan = ["1. Створити страхову точку поточного стану",
+                "2. Перейменувати поточний @ -> @mgos-restore-replaced-<час> (не видаляється)",
+                "3. Зробити новий @ із %s/root (ядро у знімку: %s)" % (pid, ", ".join(kfiles) or "НЕМАЄ!"),
+                "4. Позначити відновлення налаштувань (%d елементів) — виконається при старті до входу" % len(m.get("home_items", [])),
+                "5. Перезавантаження"]
+        if not kfiles:
+            out({"ok": False, "error": "У знімку немає ядра /boot/vmlinuz-* — відкат скасовано", "plan": plan}, 2)
+        if dry:
+            out({"ok": True, "dry_run": True, "point": m, "plan": plan})
+    if not assume_yes:
+        print("\nВідкат до точки: %s (%s)" % (m["name"], datetime.datetime.fromtimestamp(m["created"]).strftime("%d.%m.%Y %H:%M")))
+        print("Усе, що змінилося ПІСЛЯ цієї точки (нові програми, оновлення, налаштування), буде відкочено.")
+        print("Ваші документи, фото, завантаження та ігри НЕ зачіпаються.\n")
+        for l in plan: print("  " + l)
+        a = input("\nНапишіть «так», щоб продовжити: ").strip().lower()
+        if a not in ("так", "tak", "yes", "y"):
+            out({"ok": False, "error": "скасовано"}, 1)
+    res = create("safety", "Страхова перед відкатом", "Автоматично перед відкатом до «%s»" % m["name"], force=True)
+    with Top() as top:
+        do_switch(top, pid)
+        write_index(top)
+    log("ВІДКАТ до %s виконано, страхова %s; потрібне перезавантаження" % (pid, res.get("id")))
+    return {"ok": True, "rolled_to": pid, "safety": res.get("id"), "reboot_required": True}
+
+
+def do_switch(top, pid):
+    pdir = os.path.join(points_dir(top), pid)
+    cur, new = os.path.join(top.path, "@"), os.path.join(top.path, "@mgos-restore-replaced-" + now_id())
+    os.rename(cur, new)
+    try:
+        run(["btrfs", "subvolume", "snapshot", os.path.join(pdir, "root"), cur])
+    except Exception:
+        os.rename(new, cur)   # повернути як було
+        raise
+    with open(os.path.join(points_dir(top), "pending-home.json"), "w") as f:
+        json.dump({"id": pid, "time": int(time.time()), "replaced": os.path.basename(new)}, f)
+    os.sync()
+
+
+# ---------- при старті (mgos-restore-boot.service): налаштування + меню GRUB + індекс ----------
+def boot_tasks():
+    c = conf(); home = user_home(c["user"])
+    with Top() as top:
+        pend = os.path.join(points_dir(top), "pending-home.json")
+        if os.path.exists(pend):
+            try:
+                pid = json.load(open(pend))["id"]
+                n = apply_home(top, pid, home)
+                log("при старті: налаштування з %s повернуто (%d елементів)" % (pid, n))
+            except Exception as e:
+                log("при старті: ПОМИЛКА повернення налаштувань: %s" % e)
+            os.remove(pend)
+            if not TEST:
+                update_grub()
+        write_index(top)
+    return {"ok": True}
+
+
+def apply_home(top, pid, home):
+    src = os.path.join(points_dir(top), pid, "home")
+    m = read_manifest(os.path.join(points_dir(top), pid)) or {}
+    n = 0
+    for rel in m.get("home_items", []):
+        s, t = os.path.join(src, rel), os.path.join(home, rel)
+        if not os.path.lexists(s):
+            continue
+        if os.path.isdir(s) and not os.path.islink(s):
+            os.makedirs(t, exist_ok=True)
+            run(["rsync", "-a", "--delete", s + "/", t + "/"], check=False)
+        else:
+            os.makedirs(os.path.dirname(t), exist_ok=True)
+            run(["rsync", "-a", s, t], check=False)
+        n += 1
+    return n
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        print("usage: mgos-restore-root create [--kind manual|auto] [--name N] [--note T] [--force] | auto | list | sizes |"
+              " delete ID | prune | rollback ID [--dry-run] [--yes] | boot | index")
+        sys.exit(1)
+    if not TEST and os.geteuid() != 0:
+        out({"ok": False, "error": "потрібні права root"}, 5)
+    cmd = a[0]
+    opt = {}
+    i = 1
+    pos = []
+    while i < len(a):
+        if a[i] in ("--kind", "--name", "--note"):
+            opt[a[i][2:]] = a[i + 1][:120]; i += 2
+        else:
+            pos.append(a[i]); i += 1
+    lockf = open(os.path.join(os.environ["MGOS_RESTORE_TEST_TOP"], ".lock") if TEST else LOCK_FILE, "w")
+    try:
+        fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        out({"ok": False, "error": "Вже виконується інша операція з точками — спробуйте за хвилину", "busy": True}, 6)
+    try:
+        if cmd == "create":
+            kind = opt.get("kind", "manual")
+            if kind not in ("manual", "auto"):
+                out({"ok": False, "error": "kind"}, 2)
+            out(create(kind, opt.get("name", ""), opt.get("note", ""), "--force" in pos))
+        elif cmd == "auto":
+            r = create("auto", "", "")
+            with Top() as top:
+                sizes(top); write_index(top)
+            out(r)
+        elif cmd in ("list", "index"):
+            with Top() as top:
+                out(write_index(top))
+        elif cmd == "sizes":
+            with Top() as top:
+                sizes(top); out(write_index(top))
+        elif cmd == "delete":
+            with Top() as top:
+                for pid in pos:
+                    delete_point(top, pid)
+                if not TEST: update_grub()
+                out({"ok": True, "deleted": pos, "index": write_index(top)})
+        elif cmd == "prune":
+            c = conf(); s = settings(user_home(c["user"]))
+            with Top() as top:
+                g = prune(top, s); write_index(top); out({"ok": True, "pruned": g})
+        elif cmd == "rollback":
+            if not pos:
+                out({"ok": False, "error": "вкажіть точку"}, 2)
+            out(rollback(pos[0], "--dry-run" in pos, "--yes" in pos))
+        elif cmd == "boot":
+            out(boot_tasks())
+        else:
+            out({"ok": False, "error": "невідома команда"}, 1)
+    except SystemExit:
+        raise
+    except Exception as e:
+        log("ПОМИЛКА %s: %s" % (cmd, e))
+        out({"ok": False, "error": str(e)}, 2)
+
+
+if __name__ == "__main__":
+    main()

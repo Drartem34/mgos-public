@@ -345,6 +345,48 @@ class PagesSystemMixin:
                        MeguminSwitch("kiosk_wp_hot", d["HOT_C"] != "0", lambda _k, on: self._kw_set(HOT_C=75 if on else 0))),
         ]
 
+    # --- Для розробника: сервіси моніторингу (systemctl --user start/stop; без автозапуску) ---
+    def dev_monitor_section(self, lay, default_sess="mgos"):
+        devmon = str(Path.home() / ".local/bin/mgos-devmon")
+        def state(which):
+            try:
+                return subprocess.run([devmon, "status", which], capture_output=True, text=True, timeout=3).stdout.strip() == "on"
+            except Exception:
+                return False
+        def toggle(which):
+            return lambda _k, on: subprocess.Popen([devmon, "start" if on else "stop", which])
+        def txt(which):
+            return "працює" if state(which) else "зупинено"
+        self.section(lay, "Для розробника")
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "Моніторинг курсора і тачпада", "Стан: " + txt("input") + ". Лог лагів/фантомів тачпада; стартує разом із сесією першим, якщо ввімкнено. Окремо для mgOS і kiosk",
+                       MeguminSwitch("devmon_input", state("input"), toggle("input"))),
+            SettingRow("", "", "Моніторинг споживання і навантаження", "Стан: " + txt("power") + ". CPU, температура, PSI, RAM, батарея раз на 5 с; стартує разом із сесією першим, якщо ввімкнено",
+                       MeguminSwitch("devmon_power", state("power"), toggle("power"))),
+            SettingRow("", "", "Показати звіт", "Середнє/макс за годину окремо для mgOS і kiosk",
+                       LinkButton("Звіт", lambda: subprocess.Popen([devmon, "report"]))),
+            SettingRow("", "", "Каталог логів", "~/.local/share/mgos/monitor/{mgos,kiosk}",
+                       LinkButton("Відкрити", lambda: subprocess.Popen([devmon, "dir"]))),
+        ]))
+        from mgset.monitor_panel import MonitorPanel
+        lay.addWidget(MonitorPanel(default_sess))
+
+    def monitor_link_row(self, lay):
+        lay.addWidget(self.create_card([
+            SettingRow("", "", "Моніторинг", "Графіки навантаження, споживання, тачпада і список подій",
+                       LinkButton("Відкрити", lambda: self.open_page("monitor"))),
+        ]))
+
+    def create_monitor_page(self):
+        page, lay = self.page_base("monitor")
+        self.hero(lay, "monitor", "Показує, чи не гальмує комп'ютер (курсор, тачпад, процесор, батарея), чому — і що з цим робити.")
+        devmon = str(Path.home() / ".local/bin/mgos-devmon")
+        from mgset.monitor_panel import MonitorPanel   # #168: простий режим + «Розширений режим» + «Докладніше для майстрів»
+        lay.addWidget(MonitorPanel("both", devmon=devmon))
+        for w in ("курсор", "тачпад", "лаг", "процесор", "батарея", "температура", "діагностика", "графіки", "події"):
+            self.page_words[self._building].append(w)
+        return page
+
     def create_kiosk_page(self):
         page, lay = self.page_base("kiosk")
         self.hero(lay, "kiosk", "Налаштування режиму kiosk: індикатори на панелі, плашки гучності й світла, графік відключень. Зміни панелі діють після перезапуску kiosk.")
@@ -379,6 +421,7 @@ class PagesSystemMixin:
             SettingRow("", "", "Тест: яскравість", "Плашка яскравості kiosk (яскравість повертається на місце)",
                        on_click=lambda: subprocess.Popen(["bash", "-c", '"$1" bri up; sleep 1.3; "$1" bri down', "_", str(osd / "kosd")])),
         ]))
+        self.monitor_link_row(lay)
         return page
 
     # --- Панелі та віджети ---
@@ -545,6 +588,7 @@ class PagesSystemMixin:
             SettingRow("", "", "Локальний інсталятор", "Копія, з якої систему було встановлено (~/.local/share/mgos/installer)",
                        LinkButton("Відкрити", self.launch_local_installer)),
         ]))
+        self.monitor_link_row(lay)
         return page
 
     # --- Системні звуки ---

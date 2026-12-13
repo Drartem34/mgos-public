@@ -149,6 +149,18 @@ def build_page(win, lay, SettingRow, MeguminSwitch, SegmentedSelector, GroupCard
     def set_opt(key, value):
         c = load(); c[key] = value; save(c)
 
+    ics_edit = QLineEdit(str(cfg.get("calendar_ics", "")))
+    ics_edit.setPlaceholderText("https://calendar.google.com/calendar/ical/…/basic.ics")
+    ics_edit.setMinimumWidth(320)
+
+    def save_ics():
+        u = ics_edit.text().strip()
+        c = load()
+        if u: c["calendar_ics"] = u
+        else: c.pop("calendar_ics", None)
+        save(c)
+    ics_edit.editingFinished.connect(save_ics)
+
     win.section(lay, "Дашборд")
     lay.addWidget(win.create_card([
         SettingRow("", "", "Увімкнути дашборд", "Віджети на робочому столі 1. Без вікон — видно, з вікнами — ховається і не оновлюється",
@@ -159,6 +171,8 @@ def build_page(win, lay, SettingRow, MeguminSwitch, SegmentedSelector, GroupCard
                                                               cfg.get("position", "center"), lambda k, v: set_opt("position", v))),
         SettingRow("", "", "Лише на порожньому столі", "Вимкніть, щоб дашборд лишався під вікнами робочого столу 1",
                    MeguminSwitch("dash_only_empty", cfg.get("only_empty", False), lambda k, v: set_opt("only_empty", v))),
+        SettingRow("", "", "Google Calendar (iCal)", "«Секретна адреса у форматі iCal» з Google Calendar → Налаштування календаря. Події з’являться в годиннику (крапки на днях, «Активності»). Порожньо — вимкнено",
+                   ics_edit),
     ]))
 
     win.section(lay, "Віджети")

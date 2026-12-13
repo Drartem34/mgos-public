@@ -494,6 +494,31 @@ MeguminSwitch *kioskEmergencySwitch() {
     });
 }
 
+// «Для розробника»: сервіси моніторингу (systemctl --user start/stop; без автозапуску, після перезавантаження вимкнено)
+static bool devMonOn(const QString &which) {
+    return QProcess::execute("systemctl", {"--user", "is-active", "--quiet", "mgos-" + which + "-monitor.service"}) == 0;
+}
+static void devMonSection(MeguminSettings *s, QVBoxLayout *lay) {
+    const QString devmon = hp(".local/bin/mgos-devmon");
+    auto sw = [devmon](const QString &which) {
+        return new MeguminSwitch("devmon_" + which, devMonOn(which), [devmon, which](const QString &, const QJsonValue &v) {
+            spawn(devmon, {v.toBool() ? "start" : "stop", which});
+        });
+    };
+    auto st = [](const QString &which) { return QString(devMonOn(which) ? "працює" : "зупинено"); };
+    s->section(lay, "Для розробника");
+    lay->addWidget(s->createCard({
+        new SettingRow("Моніторинг курсора і тачпада",
+                       "Стан: " + st("input") + ". Лог лагів/фантомів тачпада; після перезавантаження вимкнено. Окремо для mgOS і kiosk", sw("input")),
+        new SettingRow("Моніторинг споживання і навантаження",
+                       "Стан: " + st("power") + ". CPU, температура, PSI, RAM, батарея раз на 5 с; після перезавантаження вимкнено", sw("power")),
+        new SettingRow("Показати звіт", "Середнє/макс за годину окремо для mgOS і kiosk",
+                       new LinkButton("Звіт", [devmon] { spawn(devmon, {"report"}); })),
+        new SettingRow("Каталог логів", "~/.local/share/mgos/monitor/{mgos,kiosk}",
+                       new LinkButton("Відкрити", [devmon] { spawn(devmon, {"dir"}); })),
+    }));
+}
+
 QWidget *buildKiosk(MeguminSettings *s) {
     QVBoxLayout *lay;
     QScrollArea *page = s->pageBase("kiosk", lay);
@@ -534,6 +559,7 @@ QWidget *buildKiosk(MeguminSettings *s) {
         new SettingRow("Тест: яскравість", "Плашка яскравості kiosk (яскравість повертається на місце)", nullptr,
                        [osd] { spawn("bash", {"-c", "\"$1\" bri up; sleep 1.3; \"$1\" bri down", "_", osd + "/kosd"}); }),
     }));
+    devMonSection(s, lay);
     return page;
 }
 
@@ -1357,6 +1383,7 @@ QWidget *buildSystem(MeguminSettings *s) {
                        "Копія, з якої систему було встановлено (~/.local/share/mgos/installer)",
                        new LinkButton("Відкрити", [s] { s->launchLocalInstaller(); })),
     }));
+    devMonSection(s, lay);
     return page;
 }
 

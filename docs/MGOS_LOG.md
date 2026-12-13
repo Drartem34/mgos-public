@@ -340,3 +340,101 @@
   Знахідка ❌ правила: kiosk.conf → source mgos-auto.conf → exec-once update-notify.sh --loop — постійний bash-цикл у kiosk (sleep 21600 + git fetch раз на 6 год; CPU≈0, але це фоновий демон у kiosk). Виправити диспетчеру (воркеру файл поза дозволеними): у kiosk не запускати (напр. перевірка профілю/`[ -n "$KIOSK" ]` у скрипті або перенести exec-once з mgos-auto.conf у hypr/hyprland.conf).
   🟡 Не доведено: порівняння з mgOS idle (не в тій сесії), turbostat/powertop/wakeups, частота GPU під навантаженням. Висновок: сама kiosk-оболонка не гріє; нагрів = застосунки (Spotify+аудіо, Firefox-вкладки з відео) + переривання. Порада: Spotify з `--ozone-platform=wayland` (менше Xwayland-копій) і закривати коли не грає.
 - 2026-12-11 kiosk нагрів (#156): update-notify.sh --loop закоментовано в kiosk mgos-auto.conf (і в шаблоні інсталера recovery/kiosk/files) — у kiosk нема постійних демонів; процес зупинено. ~/.config/spotify-launcher.conf: Spotify тепер --ozone-platform=wayland (+UseOzonePlatform), без Xwayland. ✅ конфіги змінено. 🟡 Spotify потрібно перезапустити і перевірити що грає/не падає (GPU sandbox лишився вимкнений); нагрів до/після не міряно. mgOS-сесія не зачеплена (~/.config/hypr/mgos-auto.conf не чіпав).
+
+## 2026-12-11 — kiosk → stable [Claude]
+- sync_from_system.sh, main → mgos-release.sh --push (selftest OK, 1 попередження: verify-config без згенерованих source) → publish_public.sh. stable = 92eedd52. Містить: update-notify вимкнено в kiosk, Spotify wayland, kosd, kiosk-шпалери. ✅
+
+## 2026-12-12 — Super+Shift+S: виділення вікна кліком [Claude]
+- mgos-screenshot-area: у slurp передаються геометрії вікон видимих робочих столів (клік = ціле вікно, перетягування = довільна область), затемнений фон і синя рамка. Конвеєр grim→crop→wl-copy перевірено через hyprctl exec з макетом slurp: ✅ image/png у буфері.
+- 🟡 Справжній вибір мишею/тачпадом не перевірено (не можу клікати з терміналу); причину «не виділяє» відтворити не вдалося — slurp запускається і малює шар selection.
+- Дашборд: календар Google (ICS) віддано воркеру, задача #157.
+
+## 2026-12-12 — Super+Shift+S: відкат + справжня заморозка кадру [Claude, задача #159]
+- ❌→відкат: версія з вікнами в stdin slurp (+ -b/-c/-w) ламала виділення; mgos-screenshot-area повернуто до бекапу recovery (grim -t ppm → slurp -d → magick crop → wl-copy), slurp тепер з </dev/null.
+- ✅ Заморозка: після grim кадр показується шаром GTK4 layer-shell (python3 + LD_PRELOAD libgtk4-layer-shell, namespace mgos-freeze, OVERLAY, keyboard NONE, по вікну на монітор, самозакриття 65 с); slurp стартує після «ready» (≤2 с) і лягає зверху; оверлей вбивається після slurp/в trap.
+- hyprland.conf: layerrule = no_anim on, match:namespace mgos-freeze (configerrors порожні).
+- ✅ Доведено наживо: hyprctl dispatch exec + віртуальна миша (python-evdev uinput) drag 300x200 → обидва шари (mgos-freeze, selection 1920x1080) з'являються за ~0.7 с, у wl-paste image/png 301x201 з правильним вмістом; повторне натискання скасовує й прибирає обидва шари.
+- 🟡 Вибір вікна кліком НЕ повернуто (не доведено, що працює). Мультимонітор і scale≠1 для оверлею не перевірено (лише eDP-1 1920x1080@1).
+
+## 2026-12-12 — Google Calendar (iCal) у годиннику: календар «ГРУДЕНЬ» + «АКТИВНОСТІ» [Claude-воркер, задача #157]
+- Що змінено: SYSui/src/clock_popover.h (віджет «ГРУДЕНЬ/АКТИВНОСТІ» живе тут, не в dashboard.cpp), ignis/dashboard_settings.py.
+- Парсер VEVENT (DTSTART/DTEND/SUMMARY, TZID/UTC→локальний, RRULE DAILY/WEEKLY/MONTHLY/YEARLY, EXDATE, RECURRENCE-ID) уже був у файлі; додано: curl-завантаження (~15 хв, з наявного 3-с таймера активностей топбару; без демонів; кеш ~/.cache/mgos/calendar.ics, приймається лише файл з «BEGIN:VCALENDAR», офлайн — кеш), крапка під днем із подією, клік по дню (обрати/зняти) + тултип зі списком подій, список подій у «АКТИВНОСТІ» (сьогодні — ті, що ще попереду; обраний день — усі; висота картки підлаштовується).
+- Налаштування → Дашборд: поле «Google Calendar (iCal)» → ключ calendar_ics у ~/.config/megumin-os/dashboard.json (webcal:// теж ок).
+- ✅ Перевірено: синтаксис topbar.cpp (g++ -fsyntax-only) без помилок.
+- ❌/🟡 НЕ перевірено: збірка bin/topbar, запуск, скріншот, реальний .ics і curl (воркеру дозволено лише make; build.sh/restart — робить Claude-диспетчер). Python-файл не компілювався. Віджет «Календар» самого дашборда (GtkCalendar) не змінено.
+- Лишилось: ./build.sh topbar --restart, тест із локальним .ics (calendar_ics = file:// не підтримується curl-фільтром — ставити http(s) або покласти файл прямо в ~/.cache/mgos/calendar.ics з будь-яким https-url у конфігу), sync_from_system.sh + commit/push у гілку.
+- 2026-12-12 годинник: крапки подій збільшено/світліші; ✅ наживо grim: крапки під 3,7,9,10,17,26; 🟡 клік по дню не натискав
+
+- [kiosk #160] тачпад лаг: kiosk.conf cursor no_hardware_cursors 2->0 (апаратний курсор). reload ok, configerrors пусто. Дубля accel у kiosk немає; фантомних evdev-подій немає (15с). Корінь імовірно powersave/EPP=power/400МГц (powerprofilesctl set balanced - власнику). 🟡 фізично не перевірено.
+
+- 2026-12-13 #161 Тачпад: тимчасовий логер лагу 🟡 ~/.cache/tp-lag/tplog.py (поза конфігами, без автозапуску, nice 19, самозавершення 15 хв), лог ~/.cache/tp-lag/events.log; kiosk не чіпали. Ловить розриви >40мс, PSI-стрибки, фантоми, HB/хв. Не доведено що ловить реальний лаг (потрібен палець). Таймери: tmpfiles-clean, logrotate, man-db, shadow, plocate-updatedb, fstrim, keyring-wkd-sync.
+
+### #162 Сервіси моніторингу (input/power) + «Для розробника» в Налаштуваннях
+- ✅ ~/.local/bin/mgos-input-monitor (python-evdev, основа tplog.py), mgos-power-monitor (5 с), mgos-monitor-report, mgos-devmon (start/stop/status/report/dir), mgos_monlib.py (сесія за cmdline Hyprland: kiosk.conf→kiosk, інакше mgos; JSONL-ротація 5 МБ).
+- Логи: ~/.local/share/mgos/monitor/{mgos,kiosk}/{input,power}.jsonl. Вручну перевірено в kiosk-сесії: kiosk/power.jsonl та kiosk/input.jsonl створені, звіт працює.
+- ✅ unit-и ~/.config/systemd/user/mgos-{input,power}-monitor.service без [Install] (вимкнені, не в автозапуску, kiosk.conf не чіпали); systemd-analyze --user verify OK.
+- ✅ Налаштування: секція «Для розробника» (2 перемикачі + стан + Звіт + каталог) на сторінках Система та Kiosk — Python (mgset/pages_system.py, py_compile OK) і C++ (ignis/cpp/src/pages_system.cpp, g++ -fsyntax-only OK; повна збірка/перезапуск не робились).
+- 🟡 Не перевірено: натискання перемикачів у GUI; реальні gaps/phantoms; сесія mgos (лог mgos/ ще не створений). Стан у UI оновлюється при відкритті сторінки.
+
+### Задача 163: графіки і список подій у Для розробника (Налаштування)
+- ✅ mgset/monitor_panel.py (QPainter, без залежностей): 4 графіки (CPU+PSI; частота+темп.; Вт+заряд+AC; пауза/фантоми), діапазон 15хв/1год/6год/24год, сесія mgOS|KIOSK|Обидві, середнє/макс/мін, hover з часом/значенням і мітками подій, таблиця подій (до 500, новіші вгорі, фільтр типу, Оновити). Читання з кінця JSONL у потоці; QTimer 6 с лише коли видимо; сервіси не запускає.
+- Підключено в dev_monitor_section (pages_system.py): Система (за замовч. mgOS), Kiosk (за замовч. KIOSK). py_compile OK; офскрін-рендер світла/темна, синтетичні й реальні kiosk-дані.
+- 🟡 Не перевірено: живе вікно (треба перезапуск mgset), реальні події (їх ще нема), C++-версія не оновлена, пороги подій — евристики (PSI+20, CPU>=85, T>=85, розряд<=15%/>=25 Вт). git/sync не робились.
+
+## #164 Сторінка «Моніторинг» у Налаштуваннях
+- Нова сторінка monitor (nav.py група «Система», core.py builders, pages_system.create_monitor_page): 2 великі перемикачі сервісів (ServiceSwitches), графіки, події, mgOS/KIOSK/Обидві, діапазон 15хв…7діб; порожній діапазон → авто ширший + підказка. З Kiosk/Система прибрано важку панель, лишився рядок-посилання. Перевірено grim: пункт у sidebar, графіки з даними. ✅ Не перевірено: клік перемикачів (лише стан), sync/git не робились.
+
+## 2026-12-13 — Налаштування: блок «Система» внизу + сторінка «Моніторинг» [Claude, #164]
+- ignis/mgset/nav.py: PAGES переставлено — група «Ігри» (4) вище, «Система» (5) в самому низу; порядок усередині: Kiosk, Продуктивність, Моніторинг, Система, Розробник, Довідка, Про систему (профіль — картка акаунта). PAGE_GROUPS оновлено. Бекап nav.py в scratchpad.
+- ✅ Наживо (grim): сайдбар у новому порядку, сторінка «Моніторинг» з перемикачами сервісів, графіками CPU/PSI, частоти+темп., споживання/заряд на реальних даних kiosk, фільтри mgOS/KIOSK/Обидві, діапазони.
+- 🟡 Не перевірено: список подій внизу сторінки (не прокручував), `--page <число>` зі старою нумерацією, C++-версія Налаштувань (#148) не оновлена.
+- Сервіси моніторингу (devmon input/power) увімкнено вручну; після перезавантаження вимкнені.
+
+## #165 Моніторинг: графік тачпада показує рух ✅
+- mgos-input-monitor: ev=ACT раз/1 с лише при русі (events, speed, fingers, dist, cursor раз/2 с); у простої select без таймера. Аномалії і ротація без змін.
+- monitor_panel.py: графік «Тачпад: рух, паузи і фантоми» — площа швидкості + пунктир подій/с, 120 кошиків (до 7 діб), мітки пауз (червоні) і фантомів (жовті), середня/макс у підписі.
+- Перевірено grim: лінія малюється. Не доведено: окремо mgos-сесія з реальним тачпадом; sync/git не робились.
+
+## 2026-12-13 — моніторинг: автостарт увімкнених сервісів у kiosk [Claude]
+- mgos-devmon: start/stop/toggle тепер зберігають вибір (прапорці ~/.config/megumin-os/devmon/{input,power}); новий `autostart` (разова команда, не демон) запускає лише ввімкнені.
+- kiosk.conf: ПЕРШИЙ exec-once = ~/.local/bin/mgos-devmon autostart (до waybar). mgos-auto.conf не чіпав (інсталятор його перезаписує).
+- ✅ Перевірено: stop → autostart → on; прапорець знятий → не стартує; hyprctl configerrors порожній. Тексти в Налаштуваннях виправлено.
+- 🟡 Не перевірено: справжній ребут/вхід у kiosk; mgOS-сесія (рядок у ~/.config/hypr/hyprland.conf НЕ додавав). Це свідомий виняток з правила «kiosk без демонів» за прямою вимогою власника: сервіси nice 19, лише коли ввімкнені, батарею kiosk можуть їсти.
+
+## 2026-12-13 — #166 Діагностика лагу курсора: mgos-lag-monitor + «Причини лагів» [Claude Opus]
+- ✅ ~/.local/bin/mgos-lag-monitor (ОДИН процес + дочірній journalctl -kf, nice 19, idle I/O; простій = select без таймера, CPU 0 мс/10 с; під час руху тіки 250 мс ≈3-6% ядра): час події ядра (EVIOCSCLOCKID→MONOTONIC) → затримка доставки; паузи тачпада за часом ядра (hw_gap); round-trip сокета Hyprland (cursorpos) раз/1 с лише при русі (окремий потік); run-delay Hyprland і irq/138-ELAN (/proc/PID/schedstat); частоти, thermal_throttle, PSI some/full (total), /proc/interrupts групи (ELAN, i2c_designware, i915, iwlwifi, nvme, xhci, LOC), softirqs, cpuidle глибокий стан, iGPU rps_act/rc6 busy/throttle_reason, профіль (platform_profile), EPP, AC, RAPL PL1/PL2, USB/BT, частота екрана.
+- lag.jsonl: CTX / STAT (10 с руху: p50/p95/max, rt, dur) / LAG (тригери, знімок 2 с, top_cpu, top_wait, вердикти, suspect) / KMSG / DEV-GONE. Вердикти: i2c_error, irq_storm, cpu_throttle, gpu_throttle, io_stall, mem_stall, low_freq+burst, cpu_contention, gpu_busy, compositor_stall, irq_thread_starved, device_gap, sched_delay, process:<name>, unknown.
+- ✅ unit mgos-lag-monitor.service (без [Install]); mgos-devmon <input|power|lag>, autostart включає lag, нова команда export.
+- ✅ mgos_monlib.py: lag_summary/lag_text/VERDICT_UA; mgos-monitor-report: блок «Причини лагів» + --export [--hours N] (.txt у ~/.local/share/mgos/monitor + wl-copy).
+- ✅ monitor_panel.py: 3-й перемикач «Діагностика лагу курсора», графік затримки доставки p95/макс + лагів за проміжок, блок «Причини лагів» (винуватець, топ процесів, профіль/AC, mgOS/KIOSK), тип події «Лаг курсора», кнопка «Експорт діагностики» (у потоці).
+- Перевірено наживо (kiosk): uinput-тачпад 125 Гц + 12 процесів навантаження 5 с → LAG [hypr_rundelay/read] з вердиктом low_freq+burst + cpu_contention + compositor_stall + process:python3; штучна пауза 90 мс → LAG device_gap; grim: перемикач, графік, блок, експорт (шлях показано). Тестові записи перенесено в /tmp/lag-test166.jsonl.
+- Баг виправлено: зникнення пристрою (ENODEV) крутило select на 100% CPU — тепер fd прибирається (DEV-GONE).
+- 🟡 Не перевірено: реальний лаг пальцем, сесія mgOS, irq_storm/io_stall/i2c_error/cpu_throttle (не відтворювались), гаряче підключення мишей (пристрої — лише на старті), C++-версія Налаштувань. turbostat/perf/RAPL energy — потребують sudo/не встановлені, замість них cpuidle/schedstat. Пороги — евристики. Власний читач на nice 19 сам може запізнюватись під навантаженням (тригер read — дивитись разом з hypr_rundelay). git/sync не робились.
+
+
+## 2026-12-13 — #167 Налаштування → «Сховище» (Opus) 🟡
+- НОВЕ: ~/.local/bin/mgos-storage-scan (python3, nice19+ionice idle, НЕ демон; лише з вкладки/кнопки). scan [--full] → ~/.cache/mgos/storage.json; інкрементальний кеш каталогів ~/.cache/mgos/storage-dirs.pkl (+.hash). Повний скан 120 с / 135k каталогів, інкрементальний 3 с.
+- Аналіз: розділи btrfs (usage -b, підтоми, compress), 15 категорій, дерево, топ файлів, дублі (розмір→blake2b; hardlink і reflink (FIEMAP) не дубль), дублі бібліотек (venv, node_modules, CEF/Electron, Qt, wine, Proton, ядра, rust, flatpak, версії в кеші pacman), пакети (дата встановлення, Required By, сироти), залишки, рекомендації 🟢🟡🔴.
+- Видалення: delete [--apply] (dry-run за замовч.) → gio trash; блок: поза home, чорний список (kiosk/mgOS/hyprland/ignis/SYSui/megumin/rclone/.ssh/.gnupg/Documents/CrewHub/ключі), git з незакоміченим/непушеним (fail-closed), шляхи запущених процесів. rootcmd pacman-cache|orphans|journal|coredump|oldlogs → pkexec або команда в буфер. Лог ~/.local/share/mgos/storage-log.jsonl.
+- UI: ~/.config/ignis/mgset/pages_storage.py; точкові правки nav.py (storage після monitor), core.py (import+mixin+builder). Скан у QProcess, прогрес, скасування.
+- Перевірено: скан реального диска; знімок вкладки; офскрін-рендер секцій; delete --apply у ~/.cache/mgos-test → Кошик; kiosk/x.txt і fake .git заблоковано; dry-run hyprland/.ssh/Documents/mgos/ignis/etc заблоковано.
+- НЕ перевірено: pkexec-гілки, кліки діалогів у живому GUI, світла тема, снапшоти (без root). noatime → «використано» для пакетів невідоме.
+- Відгук власника: дрібний текст і шляхи незрозумілі — потрібен простіший UI (наступна задача).
+
+
+## 2026-12-13 — #169 Сховище: дублі за ДЖЕРЕЛОМ + «Об'єднати копії» (reflink) — 🟡 (перевірено частково)
+- Сканер ~/.local/bin/mgos-storage-scan: групи дублів тепер мають src (10 джерел: Python, node_modules, інструменти розробки, ігри Steam/Wine/Proton, бібліотеки програм, браузери, кеші, Завантаження/медіа, архіви, інше), автовибір оригіналу (захищений → не кеш/Downloads/tmp/«копія» → найстаріший → коротший шлях), людські назви (names), del (чи можна видаляти). Зберігаються ВСІ групи (було 400), dupe_sources, dedupe_ok.
+- Нові команди: dedupe [--apply] [SRC|all] [--ids=] — FIDEDUPERANGE ioctl по 16 МБ (ядро побайтово порівнює, mtime/вміст не змінюються; захищені файли ніколи не ціль); dupe-trash [--apply] — лише Завантаження/кеш/медіа (якщо оригінал не системний), filecmp перед кошиком; undo [--apply] — gio trash --restore останньої пакетної дії; dupe-sources — перегрупувати кеш без скану. SIGTERM = скасування після поточного файлу. Лог batch-ами в storage-log.jsonl.
+- UI: нове ~/.config/ignis/mgset/storage_dupes.py (DupesView: великий підсумок, 🟢 «Об'єднати всі копії», «Показати, що буде зроблено», фільтри «≥100 МБ»/«тільки безпечне для видалення», ≤10 кольорових карток джерел, топ-10 + «Ще N — показати» по 20, «Залишимо: X. Прибрати: N копій», шляхи лише в «Докладніше», прогрес+скасування, «Відмінити останнє»). pages_storage.py: _st_dupes делегує DupesView; секцію перенесено з розширеного режиму в простий (після «Що можна звільнити»), текст рекомендації «нижче». Зміни #168 не перезаписано.
+- Перевірено: реальний скан 657 груп → 9 джерел, 7,55 ГБ безпечно (решта 83 групи захищені); тест ~/.cache/mgos-test: 4×200 МБ → btrfs du 1002→210 МиБ, df +764 МБ, усі копії з однаковим хешем, kiosk/prot.bin не ціль, файл з 1 іншим байтом НЕ об'єднано (ядро об'єднало лише однакові 16-МБ шматки — вміст коректний); dupe-trash 3 копій → Кошик → undo повернув усі. Офскрін-рендер і знімок живого вікна (секція видна, підсумок 7,5 ГБ).
+- НЕ перевірено: кліки по кнопках/діалогах у живому GUI, скасування з GUI, об'єднання реальних даних користувача (навмисно), світла тема. Якщо є btrfs-снапшоти /home — місце звільниться лише після їх видалення.
+
+## 2026-12-13 — kiosk: жести/тачпад як у mgOS [Claude] 🟡
+- ~/.config/hyprland/touchpad.conf: 3 пальці вгору = fullscreen (було wofi), 3 вниз = wofi; clickfinger_behavior=true, tap-and-drag, middle_button_emulation, scroll_factor 1.11, repeat 250/35. mgos-auto.conf: sensitivity тачпада 0.25→0.68 (як у mgOS). Свайп столів без змін (вже однаковий).
+- ✅ hyprctl reload, configerrors порожній, опції застосовані. 🟡 Не перевірено пальцями; док-жести (dock_genie) у kiosk неможливі без демона SYSui — не додавав. Бекапи в scratchpad. mgos-auto.conf перезаписує інсталятор — значення 0.68 треба внести і в генератор.
+- kiosk: прибрано SUPER+тап трьома пальцями (mouse:274) = killactive з kiosk.conf (власник: закриття програм жестом не потрібне).
+
+## 2026-12-13 — Fn+F4 викидало в SDDM [Claude] 🟡
+- Причина (гіпотеза, сильна): на Samsung 750XFG Fn+F4 = «проєктор» = Win+P; у hyprland.conf було `bind = SUPER, P, exec, hyprctl dispatch exit` → вихід з Hyprland → SDDM. Coredump-и Hyprland (SEGV у aquamarine SDRMConnector::disconnect) — вторинні, при завершенні (exit→деструктор).
+- Зміна: вихід перебинджено на SUPER+SHIFT+CTRL+P (hyprland.conf:345), binds.html оновлено. hyprctl reload ок, configerrors порожній.
+- 🟡 Не перевірено: що саме шле Fn+F4 (evtest не зловив), чи зникло викидання наживо. Ідея: прив'язати Super+P до перемикання екрана/нічого. Вторинний SEGV aquamarine при exit не лікував.

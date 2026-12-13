@@ -25,9 +25,11 @@ import math
 import time
 import re
 from mgset.pages_misc import *  # noqa: F401,F403
+from mgset.pages_storage import PagesStorageMixin  # #167 «Сховище»
+from mgset.pages_restore import PagesRestoreMixin  # #170 «Точки відновлення»
 
 
-class MeguminSettings(PagesNetMixin, PagesLookMixin, PagesInputMixin, PagesSystemMixin, PagesMiscMixin, QWidget):
+class MeguminSettings(PagesNetMixin, PagesLookMixin, PagesInputMixin, PagesSystemMixin, PagesMiscMixin, PagesStorageMixin, PagesRestoreMixin, QWidget):
     def __init__(self):
         super().__init__()
         self.config_dir = Path.home() / ".config" / "megumin-os"
@@ -392,7 +394,7 @@ class MeguminSettings(PagesNetMixin, PagesLookMixin, PagesInputMixin, PagesSyste
                         trackpad=self.create_trackpad_page, mouse=self.create_mouse_page, magicmouse=self.create_magicmouse_page, magickb=self.create_magickb_page, look=self.create_look_page, keyboard=self.create_keyboard_page, dock=self.create_dock_page, panels=self.create_panels_page,
                         power=self.create_power_page, system=self.create_system_page,
                         sounds=self.create_sounds_page, login=self.create_login_page, about=self.create_about_page, games=self.create_games_page, help=self.create_help_page, osd=self.create_osd_page,
-                        developer=self.create_developer_page, profile=self.create_profile_page,
+                        monitor=self.create_monitor_page, storage=self.create_storage_page, restore=self.create_restore_page, developer=self.create_developer_page, profile=self.create_profile_page,
                         dashboard=self.create_dashboard_page, mgshare=self.create_mgshare_page)
         for i, (pid, *_r) in enumerate(PAGES):
             self._building = i

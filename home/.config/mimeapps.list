@@ -16,6 +16,8 @@ application/java-archive=code.desktop
 text/x-c++src=code.desktop
 x-scheme-handler/antigravity=antigravity.desktop
 x-scheme-handler/claude-cli=claude-code-url-handler.desktop
+x-scheme-handler/unityhub=unityhub.desktop
+application/vnd.openxmlformats-officedocument.wordprocessingml.document=firefox.desktop
 
 [Added Associations]
 text/plain=code.desktop;
@@ -32,3 +34,4 @@ application/x-extension-xht=firefox.desktop;
 image/png=firefox.desktop;
 application/java-archive=code.desktop;
 text/x-c++src=code.desktop;
+application/vnd.openxmlformats-officedocument.wordprocessingml.document=firefox.desktop;

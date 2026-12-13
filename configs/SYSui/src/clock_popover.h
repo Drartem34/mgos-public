@@ -319,7 +319,288 @@ static void draw_header_impl(cairo_t* cr, int w, int h) {
     px_text(cr, std::to_string(atoi(wk)), w - 26, 76, 2, 1, true, &white, 0.92, false);
 }
 
+// ===================== ПОДІЇ GOOGLE CALENDAR (iCal .ics, без OAuth) =====================
+// Адреса «Секретна адреса у форматі iCal» — dashboard.json → "calendar_ics". Кеш: ~/.cache/mgos/calendar.ics.
+// Завантаження (curl) раз на ~15 хв з таймера активностей у процесі топбару — без окремих демонів.
+// Розгортаються DAILY/WEEKLY(BYDAY)/MONTHLY(день або N-й день тижня)/YEARLY, INTERVAL/COUNT/UNTIL/EXDATE, RECURRENCE-ID.
+struct CalEv { time_t s = 0, e = 0; bool allday = false; std::string title; };
+static std::map<int, std::vector<CalEv>> g_ev_days;   // yyyymmdd → події дня (за часом)
+static int g_cal_sel = 0;                             // обраний день yyyymmdd; 0 = сьогодні
+static GtkWidget* g_acts_title = nullptr;
+static int day_key_ymd(int y, int m0, int d) { return y * 10000 + (m0 + 1) * 100 + d; }
+static int day_key_tm(const struct tm& t) { return day_key_ymd(t.tm_year + 1900, t.tm_mon, t.tm_mday); }
+
+struct IcsProp { std::string name, params, value; };
+static std::string ics_unesc(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '\\' && i + 1 < s.size()) { char c = s[++i]; o += (c == 'n' || c == 'N') ? ' ' : c; }
+        else o += s[i];
+    }
+    return o;
+}
+static std::string ics_param(const std::string& params, const char* key) {   // params = ";K=V;K2=V2"
+    std::string k = std::string(";") + key + "=";
+    size_t p = params.find(k);
+    if (p == std::string::npos) return "";
+    p += k.size();
+    size_t e = params.find(';', p);
+    std::string v = params.substr(p, e == std::string::npos ? e : e - p);
+    if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
+    return v;
+}
+static long ics_dur(const std::string& v) {
+    long t = 0, n = 0;
+    for (char c : v) {
+        if (c >= '0' && c <= '9') { n = n * 10 + (c - '0'); continue; }
+        switch (c) { case 'W': t += n * 604800; break; case 'D': t += n * 86400; break; case 'H': t += n * 3600; break;
+                     case 'M': t += n * 60; break; case 'S': t += n; break; default: break; }
+        n = 0;
+    }
+    return t;
+}
+struct IcsT {
+    bool ok = false, allday = false;
+    time_t t = 0;
+    GTimeZone* tz = nullptr;
+    int Y = 0, M = 0, D = 0, h = 0, mi = 0, s = 0;
+    void free_tz() { if (tz) { g_time_zone_unref(tz); tz = nullptr; } }
+};
+static IcsT ics_time(const IcsProp& p) {
+    IcsT r;
+    const std::string& v = p.value;
+    if (v.size() < 8) return r;
+    for (int i = 0; i < 8; i++) if (!isdigit((unsigned char)v[i])) return r;
+    r.Y = atoi(v.substr(0, 4).c_str()); r.M = atoi(v.substr(4, 2).c_str()); r.D = atoi(v.substr(6, 2).c_str());
+    bool date_only = v.size() < 15 || v[8] != 'T' || ics_param(p.params, "VALUE") == "DATE";
+    if (!date_only) { r.h = atoi(v.substr(9, 2).c_str()); r.mi = atoi(v.substr(11, 2).c_str()); r.s = atoi(v.substr(13, 2).c_str()); }
+    if (date_only) { r.allday = true; r.tz = g_time_zone_new_local(); }
+    else if (v.back() == 'Z') r.tz = g_time_zone_new_utc();
+    else {
+        std::string id = ics_param(p.params, "TZID");
+        if (!id.empty()) r.tz = g_time_zone_new_identifier(id.c_str());
+        if (!r.tz) r.tz = g_time_zone_new_local();
+    }
+    GDateTime* d = g_date_time_new(r.tz, r.Y, r.M, r.D, r.h, r.mi, r.s);
+    if (!d) { r.free_tz(); return r; }
+    r.t = (time_t)g_date_time_to_unix(d);
+    g_date_time_unref(d);
+    r.ok = true;
+    return r;
+}
+static std::map<std::string, std::string> ics_rule(const std::string& v) {
+    std::map<std::string, std::string> m;
+    size_t i = 0;
+    while (i < v.size()) {
+        size_t e = v.find(';', i); if (e == std::string::npos) e = v.size();
+        std::string kv = v.substr(i, e - i); size_t q = kv.find('=');
+        if (q != std::string::npos) m[kv.substr(0, q)] = kv.substr(q + 1);
+        i = e + 1;
+    }
+    return m;
+}
+static int ics_wd(const std::string& s2) {   // MO..SU → 0..6
+    static const char* N[] = {"MO", "TU", "WE", "TH", "FR", "SA", "SU"};
+    for (int i = 0; i < 7; i++) if (s2 == N[i]) return i;
+    return -1;
+}
+// Розгортає входження (початок, unix) у вікні [ws, we]; emit(t)
+static void ics_expand(const IcsT& st, long dur, const std::map<std::string, std::string>& rule, const std::set<time_t>& ex,
+                       time_t ws, time_t we, const std::function<void(time_t)>& emit) {
+    auto it = rule.find("FREQ");
+    if (it == rule.end()) { if (st.t <= we && st.t + dur >= ws && !ex.count(st.t)) emit(st.t); return; }
+    std::string freq = it->second;
+    auto geti = [&](const char* k, long d) { auto f = rule.find(k); return f == rule.end() ? d : atol(f->second.c_str()); };
+    long iv = std::max(1L, geti("INTERVAL", 1)), count = geti("COUNT", -1);
+    time_t until = 0;
+    auto uf = rule.find("UNTIL");
+    if (uf != rule.end()) {
+        IcsT u = ics_time({"UNTIL", "", uf->second});
+        if (u.ok) until = u.t + (u.allday ? 86399 : 0);
+        u.free_tz();
+    }
+    GDateTime* b = g_date_time_new(st.tz, st.Y, st.M, st.D, st.h, st.mi, st.s);
+    if (!b) return;
+    long n = 0;
+    auto take = [&](GDateTime* o) -> bool {   // false — зупинити
+        if (!o) return true;
+        time_t t = (time_t)g_date_time_to_unix(o);
+        g_date_time_unref(o);
+        if (t < st.t) return true;
+        if (until && t > until) return false;
+        if (count >= 0 && n >= count) return false;
+        n++;
+        if (t > we) return false;
+        if (t + dur >= ws && !ex.count(t)) emit(t);
+        return true;
+    };
+    double span = (double)(ws - st.t);
+    std::string byday; { auto f = rule.find("BYDAY"); if (f != rule.end()) byday = f->second; }
+    const long CAP = 40000;
+    if (freq == "DAILY") {
+        long k0 = count < 0 ? std::max(0L, (long)(span / 86400 - 2) / iv) : 0;
+        for (long k = k0; k < k0 + CAP; k++) if (!take(g_date_time_add_days(b, k * iv))) break;
+    } else if (freq == "WEEKLY") {
+        std::vector<int> days;
+        for (size_t i = 0; i < byday.size();) {
+            size_t e = byday.find(',', i); if (e == std::string::npos) e = byday.size();
+            std::string tk = byday.substr(i, e - i);
+            int d = ics_wd(tk.size() >= 2 ? tk.substr(tk.size() - 2) : tk);
+            if (d >= 0) days.push_back(d);
+            i = e + 1;
+        }
+        int bwd = g_date_time_get_day_of_week(b) - 1;
+        if (days.empty()) days.push_back(bwd);
+        std::sort(days.begin(), days.end());
+        long k0 = count < 0 ? std::max(0L, (long)(span / (7 * 86400.0) - 2) / iv) : 0;
+        bool stop = false;
+        for (long k = k0; k < k0 + CAP && !stop; k++)
+            for (int d : days) if (!take(g_date_time_add_days(b, 7 * iv * k + (d - bwd)))) { stop = true; break; }
+    } else if (freq == "MONTHLY" || freq == "YEARLY") {
+        bool yearly = freq == "YEARLY";
+        int by = g_date_time_get_year(b), bm = g_date_time_get_month(b) - 1, bd = g_date_time_get_day_of_month(b);
+        int ord = 0, owd = -1;   // N-й день тижня місяця (напр. 2TU, -1FR)
+        if (!yearly && !byday.empty()) {
+            std::string tk = byday.substr(0, byday.find(','));
+            if (tk.size() > 2) { ord = atoi(tk.substr(0, tk.size() - 2).c_str()); owd = ics_wd(tk.substr(tk.size() - 2)); }
+        }
+        long k0 = count < 0 ? std::max(0L, (long)(span / (28 * 86400.0 * (yearly ? 12 : 1)) - 2) / iv) : 0;
+        for (long k = k0; k < k0 + 2000; k++) {
+            int y, m0;
+            if (yearly) { y = (int)(by + k * iv); m0 = bm; }
+            else { long ym = (long)by * 12 + bm + k * iv; y = (int)(ym / 12); m0 = (int)(ym % 12); }
+            int dim = days_in_month(y, m0), day = bd;
+            if (ord != 0 && owd >= 0) {
+                GDate* g = g_date_new_dmy(1, (GDateMonth)(m0 + 1), (GDateYear)y);
+                int fw = g_date_get_weekday(g) - 1; g_date_free(g);
+                int first = 1 + ((owd - fw + 7) % 7);
+                if (ord > 0) day = first + 7 * (ord - 1);
+                else { int last = first; while (last + 7 <= dim) last += 7; day = last + 7 * (ord + 1); }
+            }
+            if (day < 1 || day > dim) continue;
+            if (!take(g_date_time_new(st.tz, y, m0 + 1, day, st.h, st.mi, st.s))) break;
+        }
+    } else if (st.t <= we && st.t + dur >= ws && !ex.count(st.t)) emit(st.t);
+    g_date_time_unref(b);
+}
+static void ics_load(const std::string& path) {
+    g_ev_days.clear();
+    std::string raw;
+    { gchar* c = nullptr; gsize len = 0; if (g_file_get_contents(path.c_str(), &c, &len, nullptr)) { raw.assign(c, len); g_free(c); } }
+    if (raw.empty()) return;
+    // розгортання рядків (RFC 5545: продовження починається з пробілу/табуляції)
+    std::vector<std::string> lines;
+    { size_t i = 0;
+      while (i < raw.size()) {
+          size_t e = raw.find('\n', i); if (e == std::string::npos) e = raw.size();
+          std::string l = raw.substr(i, e - i); if (!l.empty() && l.back() == '\r') l.pop_back();
+          if (!l.empty() && (l[0] == ' ' || l[0] == '\t') && !lines.empty()) lines.back() += l.substr(1); else lines.push_back(l);
+          i = e + 1;
+      } }
+    std::vector<std::vector<IcsProp>> evs;
+    bool in = false; int alarm = 0;
+    for (auto& l : lines) {
+        if (l == "BEGIN:VEVENT") { in = true; alarm = 0; evs.emplace_back(); continue; }
+        if (l == "END:VEVENT") { in = false; continue; }
+        if (!in) continue;
+        if (l == "BEGIN:VALARM") { alarm++; continue; }
+        if (l == "END:VALARM") { alarm--; continue; }
+        if (alarm > 0) continue;
+        size_t c = l.find(':'); if (c == std::string::npos) continue;
+        size_t sc = l.find(';');
+        IcsProp p;
+        if (sc != std::string::npos && sc < c) { p.name = l.substr(0, sc); p.params = l.substr(sc, c - sc); }
+        else p.name = l.substr(0, c);
+        for (auto& ch : p.name) ch = (char)toupper((unsigned char)ch);
+        p.value = l.substr(c + 1);
+        evs.back().push_back(p);
+    }
+    time_t nowt = time(nullptr);
+    struct tm lt; localtime_r(&nowt, &lt);
+    lt.tm_hour = 0; lt.tm_min = 0; lt.tm_sec = 0;
+    time_t ws = mktime(&lt) - 40 * 86400, we = ws + 480 * 86400L;
+    auto get = [](const std::vector<IcsProp>& ps, const char* n) -> const IcsProp* { for (auto& p : ps) if (p.name == n) return &p; return nullptr; };
+    std::set<std::string> overridden;   // uid|unix початкового входження, замінені RECURRENCE-ID
+    for (auto& ps : evs) {
+        auto rid = get(ps, "RECURRENCE-ID"); auto uid = get(ps, "UID");
+        if (!rid || !uid) continue;
+        IcsT t = ics_time(*rid);
+        if (t.ok) overridden.insert(uid->value + "|" + std::to_string((long long)t.t));
+        t.free_tz();
+    }
+    for (auto& ps : evs) {
+        auto stt = get(ps, "STATUS");
+        if (stt && stt->value == "CANCELLED") continue;
+        auto ds = get(ps, "DTSTART"); if (!ds) continue;
+        IcsT st = ics_time(*ds);
+        if (!st.ok) { st.free_tz(); continue; }
+        long dur = st.allday ? 86400 : 0;
+        if (auto de = get(ps, "DTEND")) { IcsT e = ics_time(*de); if (e.ok && e.t > st.t) dur = (long)(e.t - st.t); e.free_tz(); }
+        else if (auto du = get(ps, "DURATION")) { long d = ics_dur(du->value); if (d > 0) dur = d; }
+        std::string title = get(ps, "SUMMARY") ? ics_unesc(get(ps, "SUMMARY")->value) : "(без назви)";
+        std::string uid = get(ps, "UID") ? get(ps, "UID")->value : "";
+        std::set<time_t> ex;
+        for (auto& p : ps) if (p.name == "EXDATE") {
+            size_t i = 0;
+            while (i <= p.value.size()) {
+                size_t e = p.value.find(',', i); if (e == std::string::npos) e = p.value.size();
+                IcsT x = ics_time({"EXDATE", p.params, p.value.substr(i, e - i)});
+                if (x.ok) ex.insert(x.t);
+                x.free_tz();
+                i = e + 1;
+            }
+        }
+        std::map<std::string, std::string> rule;
+        if (!get(ps, "RECURRENCE-ID")) if (auto rr = get(ps, "RRULE")) rule = ics_rule(rr->value);
+        bool is_ovr = get(ps, "RECURRENCE-ID") != nullptr;
+        int added = 0;
+        ics_expand(st, dur, rule, ex, ws, we, [&](time_t t) {
+            if (!is_ovr && !rule.empty() && overridden.count(uid + "|" + std::to_string((long long)t))) return;
+            if (++added > 5000) return;
+            CalEv ev; ev.s = t; ev.e = t + dur; ev.allday = st.allday; ev.title = title;
+            time_t last = dur > 0 ? t + dur - 1 : t;   // кінець exclusive
+            time_t d0 = t;
+            for (int i = 0; i < 62 && d0 <= last; i++) {
+                struct tm m; localtime_r(&d0, &m);
+                g_ev_days[day_key_tm(m)].push_back(ev);
+                m.tm_mday++; m.tm_hour = 0; m.tm_min = 0; m.tm_sec = 0; m.tm_isdst = -1;
+                d0 = mktime(&m);
+            }
+        });
+        st.free_tz();
+    }
+    for (auto& kv : g_ev_days)
+        std::stable_sort(kv.second.begin(), kv.second.end(), [](const CalEv& a, const CalEv& b) {
+            if (a.allday != b.allday) return a.allday;
+            return a.s < b.s;
+        });
+}
+static const std::vector<CalEv>* ev_for(int key) {
+    auto f = g_ev_days.find(key);
+    return f == g_ev_days.end() ? nullptr : &f->second;
+}
+static std::string ev_time_txt(const CalEv& e) {
+    if (e.allday) return "весь день";
+    struct tm m; localtime_r(&e.s, &m);
+    char b[16]; strftime(b, sizeof b, "%H:%M", &m);
+    return b;
+}
+
 // ===================== КАЛЕНДАР =====================
+static void cal_month_of_view(int& yr, int& mon) {
+    struct tm m = now_tm();
+    mon = m.tm_mon + g_cal_off; yr = m.tm_year + 1900;
+    while (mon < 0) { mon += 12; yr--; }
+    while (mon > 11) { mon -= 12; yr++; }
+}
+// клітинка i (0..41) → ключ дня yyyymmdd (з урахуванням днів сусідніх місяців)
+static int cal_cell_key(int i) {
+    int yr, mon; cal_month_of_view(yr, mon);
+    struct tm f{}; f.tm_year = yr - 1900; f.tm_mon = mon; f.tm_mday = 1; f.tm_hour = 12; mktime(&f);
+    int first = (f.tm_wday + 6) % 7;
+    struct tm t{}; t.tm_year = yr - 1900; t.tm_mon = mon; t.tm_mday = i - first + 1; t.tm_hour = 12; t.tm_isdst = -1; mktime(&t);
+    return day_key_tm(t);
+}
 static void cal_title_update() {
     struct tm m = now_tm();
     int mon = m.tm_mon + g_cal_off, yr = m.tm_year + 1900;
@@ -328,6 +609,8 @@ static void cal_title_update() {
     std::string t = std::string(MONTHS[mon]) + " " + std::to_string(yr);
     if (g_cal_title) gtk_label_set_text(GTK_LABEL(g_cal_title), t.c_str());
 }
+static int cal_today_key();
+static void cal_redraw_all();
 static void draw_cal(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
     struct tm m = now_tm();
     int mon = m.tm_mon + g_cal_off, yr = m.tm_year + 1900;
@@ -376,7 +659,47 @@ static void draw_cal(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
             double a = !inside ? 0.18 : c >= 5 ? 0.55 : 0.92;
             px_text(cr, s, cx, cy - 7, 2, 2, false, &white, a, false);
         }
+        int key = cal_cell_key(i);
+        if (g_cal_sel && key == g_cal_sel) {   // обраний день — піксельна рамка акценту
+            pw::RGB ac = accent_px(0.5, 0);
+            cairo_set_source_rgba(cr, ac.r, ac.g, ac.b, 0.9);
+            cairo_set_line_width(cr, 1.5);
+            cairo_rectangle(cr, cx - 15, cy - 11, 30, 22);
+            cairo_stroke(cr);
+        }
+        if (ev_for(key)) {   // крапка під днем із подією
+            pw::RGB ac = accent_px(0.8, 0.2);
+            (void)ac; cairo_set_source_rgba(cr, 0.55, 0.75, 1.0, inside ? 1.0 : 0.5);
+            cairo_rectangle(cr, cx - 2.5, cy + 10, 5, 5);
+            cairo_fill(cr);
+        }
     }
+}
+static std::string cal_day_text(int key) {
+    auto* v = ev_for(key);
+    std::string s;
+    if (!v) return s;
+    int n = 0;
+    for (auto& e : *v) { if (n++) s += "\n"; if (n > 8) { s += "…"; break; } s += ev_time_txt(e) + "  " + e.title; }
+    return s;
+}
+static int cal_hit(GtkWidget* wd, double x, double y) {
+    int w = gtk_widget_get_width(wd), h = gtk_widget_get_height(wd);
+    double cw = w / 7.0, top = 22, rh = (h - top) / 6.0;
+    if (y < top || x < 0 || x >= w) return 0;
+    int r = (int)((y - top) / rh), c = (int)(x / cw);
+    if (r < 0 || r > 5) return 0;
+    return cal_cell_key(r * 7 + c);
+}
+static void on_cal_click(GtkGestureClick*, int, double x, double y, gpointer) {
+    int key = cal_hit(g_cal, x, y);
+    if (!key) return;
+    g_cal_sel = (key == cal_today_key() || key == g_cal_sel) ? 0 : key;
+    cal_redraw_all();
+}
+static void on_cal_motion(GtkEventControllerMotion*, double x, double y, gpointer) {
+    std::string t = cal_day_text(cal_hit(g_cal, x, y));
+    gtk_widget_set_tooltip_text(g_cal, t.empty() ? nullptr : t.c_str());
 }
 static gboolean on_cal_scroll(GtkEventControllerScroll*, double, double dy, gpointer) {
     g_cal_off += dy > 0 ? 1 : -1;
@@ -942,6 +1265,98 @@ static void acts_scan_browser(std::vector<Act>& out) {
     for (auto it = g_btimer.begin(); it != g_btimer.end();) it = seen.count(it->first) ? std::next(it) : g_btimer.erase(it);
 }
 
+// ---- події календаря у картці «Активності»: сьогодні — ті, що ще не скінчились; обраний день — усі ----
+static int cal_today_key() { return day_key_tm(now_tm()); }
+static std::vector<CalEv> acts_events() {
+    std::vector<CalEv> out;
+    int key = g_cal_sel ? g_cal_sel : cal_today_key();
+    auto* v = ev_for(key);
+    if (!v) return out;
+    time_t n = time(nullptr);
+    for (auto& e : *v) {
+        if (key == cal_today_key() && !e.allday && e.e <= n) continue;
+        out.push_back(e);
+    }
+    return out;
+}
+static const int CAL_EVN = 5;
+static void acts_fit_height() {
+    if (!g_acts_da) return;
+    int n = (int)acts_all().size(), ne = (int)std::min<size_t>(acts_events().size(), CAL_EVN + 1);
+    int h = std::max(44, n * 38 + (ne ? 24 + ne * 20 : 0));
+    static int last = 0;
+    if (h != last) { last = h; gtk_widget_set_size_request(g_acts_da, -1, h); }
+}
+
+// ---- завантаження .ics: curl раз на ~15 хв із таймера активностей (без демонів); офлайн — кеш ----
+static std::string ics_cache_path() { return std::string(g_get_user_cache_dir()) + "/mgos/calendar.ics"; }
+static std::string ics_url_cfg() {
+    try {
+        std::ifstream f(sysui::home() + "/.config/megumin-os/dashboard.json");
+        if (!f.good()) return "";
+        json j; f >> j;
+        if (j.is_object() && j.contains("calendar_ics") && j["calendar_ics"].is_string()) {
+            std::string u = j["calendar_ics"].get<std::string>();
+            size_t a = u.find_first_not_of(" \t\r\n"), b = u.find_last_not_of(" \t\r\n");
+            u = a == std::string::npos ? "" : u.substr(a, b - a + 1);
+            if (u.rfind("webcal://", 0) == 0) u = "https://" + u.substr(9);
+            return u.rfind("http", 0) == 0 ? u : "";
+        }
+    } catch (...) {}
+    return "";
+}
+static void cal_redraw_all() {
+    if (g_cal) gtk_widget_queue_draw(g_cal);
+    acts_fit_height();
+    if (g_acts_da) gtk_widget_queue_draw(g_acts_da);
+}
+static double g_ics_check = 0, g_ics_fetch_try = 0;
+static long long g_ics_mtime = -1;
+static int g_ics_daykey = 0;
+static std::string g_ics_url_done;
+static bool g_ics_busy = false;
+static void ics_sync() {
+    double n = real_now(); 
+    if (n - g_ics_check < 20) return;
+    g_ics_check = n;
+    std::string url = ics_url_cfg(), cache = ics_cache_path();
+    if (url.empty()) {
+        if (g_ics_mtime != -2) { g_ics_mtime = -2; g_ev_days.clear(); g_ics_url_done.clear(); cal_redraw_all(); }
+        return;
+    }
+    struct stat st{};
+    bool have = stat(cache.c_str(), &st) == 0;
+    long long mt = have ? (long long)st.st_mtime : -1;
+    int dk = cal_today_key();
+    if (mt != g_ics_mtime || dk != g_ics_daykey) {   // кеш змінився або настала нова доба — перечитуємо
+        g_ics_mtime = mt; g_ics_daykey = dk;
+        if (have) ics_load(cache); else g_ev_days.clear();
+        cal_redraw_all();
+    }
+    bool stale = !have || n - (double)st.st_mtime > 900 || url != g_ics_url_done;
+    if (!stale || g_ics_busy || n - g_ics_fetch_try < (url != g_ics_url_done ? 5 : 120)) return;
+    g_ics_fetch_try = n; g_ics_busy = true;
+    g_mkdir_with_parents((std::string(g_get_user_cache_dir()) + "/mgos").c_str(), 0755);
+    auto* tmp = new std::pair<std::string, std::string>(cache + ".part", url);
+    GSubprocess* sp = g_subprocess_new((GSubprocessFlags)(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr,
+                                       "curl", "-sfL", "--max-time", "20", "-o", tmp->first.c_str(), url.c_str(), nullptr);
+    if (!sp) { g_ics_busy = false; delete tmp; return; }
+    g_subprocess_wait_check_async(sp, nullptr, [](GObject* src, GAsyncResult* res, gpointer d) {
+        auto* t = static_cast<std::pair<std::string, std::string>*>(d);
+        bool ok = g_subprocess_wait_check_finish(G_SUBPROCESS(src), res, nullptr);
+        if (ok) {   // приймаємо лише справжній iCal — не HTML-сторінку помилки
+            gchar* c = nullptr; gsize len = 0;
+            ok = g_file_get_contents(t->first.c_str(), &c, &len, nullptr) && len >= 15 && strncmp(c, "BEGIN:VCALENDAR", 15) == 0;
+            g_free(c);
+        }
+        if (ok && rename(t->first.c_str(), ics_cache_path().c_str()) == 0) { g_ics_url_done = t->second; g_ics_check = 0; }
+        else unlink(t->first.c_str());
+        g_ics_busy = false;
+        g_object_unref(src);
+        delete t;
+    }, tmp);
+}
+
 static void acts_refresh_ui() {
     if (g_acts_da && g_open) gtk_widget_queue_draw(g_acts_da);
 }
@@ -966,6 +1381,8 @@ static gboolean acts_tick(gpointer) {
         acts_scan_browser(v);
         g_acts = v;
     }
+    if (!g_tick) ics_sync();
+    acts_fit_height();
     update_clock(nullptr);
     acts_refresh_ui();
     acts_rearm(acts_countdown());
@@ -1030,13 +1447,28 @@ void dnd_dot_new(GtkWidget* bubble) {
 
 static void draw_acts(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
     std::vector<Act> v = acts_all();
-    if (v.empty()) {
-        ptext(cr, "Немає активних завдань", w / 2.0, h / 2.0 - 16, 11.5, PANGO_WEIGHT_BOLD, 1, 1, 1, 0.5, 2);
-        ptext(cr, "mgos-timer 5m \"чай\"", w / 2.0, h / 2.0 + 3, 10, PANGO_WEIGHT_NORMAL, 1, 1, 1, 0.32, 2);
+    std::vector<CalEv> evs = acts_events();
+    if (v.empty() && evs.empty()) {
+        bool sel = g_cal_sel != 0;
+        ptext(cr, sel ? "Подій немає" : "Немає активних завдань", w / 2.0, h / 2.0 - 16, 11.5, PANGO_WEIGHT_BOLD, 1, 1, 1, 0.5, 2);
+        if (!sel) ptext(cr, "mgos-timer 5m \"чай\"", w / 2.0, h / 2.0 + 3, 10, PANGO_WEIGHT_NORMAL, 1, 1, 1, 0.32, 2);
         return;
     }
     const double RH = 38;
-    int maxrows = std::max(1, (int)(h / RH));
+    int maxrows = evs.empty() ? std::max(1, (int)(h / RH)) : (int)v.size();
+    double ey0 = std::min<double>(v.size(), maxrows) * RH;
+    if (!evs.empty()) {   // події Google Calendar: сьогодні (що ще попереду) або обраний день
+        int key = g_cal_sel ? g_cal_sel : cal_today_key();
+        std::string head = key == cal_today_key() ? "СЬОГОДНІ" : std::to_string(key % 100) + " " + MONTHS_GEN[(key / 100 % 100) - 1];
+        ptext(cr, "\U000F00ED  " + head, 2, ey0 + 2, 9.5, PANGO_WEIGHT_ULTRABOLD, 1, 1, 1, 0.5, 0, 1.2);
+        for (int i = 0; i < (int)evs.size() && i < CAL_EVN; i++) {
+            double y = ey0 + 24 + i * 20;
+            ptext(cr, ev_time_txt(evs[i]), 2, y, 11, PANGO_WEIGHT_ULTRABOLD, 1, 1, 1, 0.75);
+            ptext(cr, cut(evs[i].title, 24), 62, y, 11, PANGO_WEIGHT_BOLD, 1, 1, 1, 0.92);
+        }
+        if ((int)evs.size() > CAL_EVN)
+            ptext(cr, "+" + std::to_string(evs.size() - CAL_EVN) + " ще", w - 2, ey0 + 24 + CAL_EVN * 20, 10, PANGO_WEIGHT_NORMAL, 1, 1, 1, 0.5, 1);
+    }
     for (int i = 0; i < (int)v.size() && i < maxrows; i++) {
         const Act& a = v[i];
         double y = i * RH;
@@ -1062,7 +1494,7 @@ static void draw_acts(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
             cairo_fill(cr);
         }
     }
-    if ((int)v.size() > maxrows)
+    if ((int)v.size() > maxrows && evs.empty())
         ptext(cr, "+" + std::to_string(v.size() - maxrows) + " ще", w - 2, h - 14, 10, PANGO_WEIGHT_NORMAL, 1, 1, 1, 0.5, 1);
 }
 
@@ -2293,6 +2725,12 @@ static void build(GtkWindow* bar) {
         (GtkEventControllerScrollFlags)(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL | GTK_EVENT_CONTROLLER_SCROLL_DISCRETE));
     g_signal_connect(sc, "scroll", G_CALLBACK(on_cal_scroll), nullptr);
     gtk_widget_add_controller(g_cal, sc);
+    GtkGesture* cgc = gtk_gesture_click_new();
+    g_signal_connect(cgc, "released", G_CALLBACK(on_cal_click), nullptr);
+    gtk_widget_add_controller(g_cal, GTK_EVENT_CONTROLLER(cgc));
+    GtkEventController* cmc = gtk_event_controller_motion_new();
+    g_signal_connect(cmc, "motion", G_CALLBACK(on_cal_motion), nullptr);
+    gtk_widget_add_controller(g_cal, cmc);
     gtk_box_append(GTK_BOX(cal), g_cal);
     GtkWidget* lcol = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_box_append(GTK_BOX(lcol), cal);

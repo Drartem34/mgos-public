@@ -1,18 +1,59 @@
 #!/bin/bash
 # Область екрана → буфер обміну. Кадр фіксується в момент натискання (grim); медіа не зупиняємо.
-# (без hyprpicker: він перехоплював курсор разом зі slurp і вішав сесію)
+# Заморозка: зафіксований кадр показується шаром GTK4 layer-shell (namespace mgos-freeze) під slurp.
+# (без hyprpicker: він перехоплював курсор разом зі slurp і вішав сесію; без stdin у slurp — ламало вибір)
 LOCK="${XDG_RUNTIME_DIR:-/tmp}/mgos-screenshot.lock"
 exec 9>"$LOCK"
 if ! flock -n 9; then pkill -x slurp; exit 0; fi   # повторне натискання — скасувати
 tmp=$(mktemp --suffix=.ppm)
-cleanup() { rm -f "$tmp"; }
+fpid=
+cleanup() { [ -n "$fpid" ] && kill "$fpid" 2>/dev/null; rm -f "$tmp"; }
 trap cleanup EXIT
 # 1) зафіксувати кадр (музику/відео НЕ чіпаємо: кадр уже в файлі)
 grim -t ppm "$tmp" || exit 1   # ppm: без стиснення (PNG на весь екран = 2 с CPU)
-# 2) вибір області (fd 9 не віддаємо дітям)
-geom=$(timeout 60 slurp -d 9>&-) || exit 0
+# 2) заморозка: показати кадр поверх екрана; чекаємо «ready» (макс 2 с), далі slurp буде вище
+freeze() {
+LD_PRELOAD=/usr/lib/libgtk4-layer-shell.so exec python3 -I -c '
+import sys, gi
+gi.require_version("Gtk", "4.0"); gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, Gtk4LayerShell as L
+pb = GdkPixbuf.Pixbuf.new_from_file(sys.argv[1])
+app = Gtk.Application(application_id=None)
+def act(a):
+    mons = Gdk.Display.get_default().get_monitors()
+    xs = [mons.get_item(i).get_geometry() for i in range(mons.get_n_items())]
+    lw = max(g.x + g.width for g in xs); s = pb.get_width() / lw
+    left = [0]
+    for i in range(mons.get_n_items()):
+        m = mons.get_item(i); g = m.get_geometry()
+        x, y = int(g.x*s), int(g.y*s)
+        w = min(int(g.width*s), pb.get_width()-x); h = min(int(g.height*s), pb.get_height()-y)
+        sub = pb.new_subpixbuf(x, y, w, h)
+        win = Gtk.Window(application=a)
+        L.init_for_window(win); L.set_namespace(win, "mgos-freeze"); L.set_monitor(win, m)
+        L.set_layer(win, L.Layer.OVERLAY); L.set_exclusive_zone(win, -1)
+        L.set_keyboard_mode(win, L.KeyboardMode.NONE)
+        for e in (L.Edge.TOP, L.Edge.BOTTOM, L.Edge.LEFT, L.Edge.RIGHT): L.set_anchor(win, e, True)
+        pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(sub))
+        pic.set_content_fit(Gtk.ContentFit.FILL); win.set_child(pic)
+        left[0] += 1
+        def mapped(_w):
+            left[0] -= 1
+            if left[0] == 0: GLib.timeout_add(50, lambda: (print("ready", flush=True), False)[1])
+        win.connect("map", mapped)
+        win.present()
+    GLib.timeout_add_seconds(65, lambda: a.quit())
+app.connect("activate", act)
+app.run([])
+' "$tmp"
+}
+exec 8< <(freeze 9>&- 2>/dev/null); fpid=$!
+read -r -t 2 -u 8 _ || true
+# 3) вибір області (fd 9 не віддаємо дітям; stdin = /dev/null, щоб slurp не чекав регіонів)
+geom=$(timeout 60 slurp -d 9>&- </dev/null) || exit 0
+kill "$fpid" 2>/dev/null
 [ -n "$geom" ] || exit 0
-# 3) вирізати з зафіксованого кадру (геометрія slurp у логічних px; масштаб — за розміром знімка)
+# 4) вирізати з зафіксованого кадру (геометрія slurp у логічних px; масштаб — за розміром знімка)
 read -r gx gy gw gh < <(echo "$geom" | sed -E 's/^(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)$/\1 \2 \3 \4/')
 # масштаб: ширина знімка / логічна ширина монітора (без python — швидко)
 read -r lw < <(hyprctl monitors -j | jq -r '.[0] | (.width / .scale | floor)')

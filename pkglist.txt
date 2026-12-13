@@ -238,6 +238,7 @@ ttf-dejavu
 ttf-jetbrains-mono-nerd
 ttf-liberation
 ttf-opensans
+unityhub
 unrar
 unzip
 upower
