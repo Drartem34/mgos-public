@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include <thread>
 #include <atomic>
+#include <functional>
 #include <sys/stat.h>
 #include "sysui_common.h"
 
@@ -525,11 +526,17 @@ static void close_window_force(int pid, const std::string& address, const std::s
 // ===================== FORWARD DECLARATIONS =====================
 struct DockState;
 static gboolean update_dock(gpointer user_data);
+static int dock_plate_h();                          // висота видимої частини доку (без прозорого запасу зверху)
+static void dock_input_region(bool force = false);  // input region = лише плашка (вікно доку сталої висоти)
 static void files_schedule();
 static DockState* g_dock_state = nullptr;
 static GtkWidget *g_sys_box = nullptr, *g_sys_sep = nullptr;   // CPU/RAM у доку (dock_sysmon)
 namespace genie { static void grow_expect(const std::string& id); static void grow_restore(const std::string& addr); }   // запуск з доку → вікно росте з іконки (dock_genie.h)
 static bool g_genie_force_dock = false;   // жест «3 пальці вниз» триває → док видно (dock_genie.h)
+static void actions_attach(GtkWidget* btn);   // панель дій (ПКМ / утримання), нижче
+static bool g_ap_is_open = false;    // панель дій розкрита (плашка доку виросла вгору)
+static bool g_ap_busy = false;       // панель відкрита АБО ще анімується закриття → exclusive_zone заморожена (вікна не їдуть)
+static bool g_ap_lp_fired = false;   // довге утримання вже відкрило панель → «clicked» після відпускання ігноруємо
 static bool stash_is_open();   // Сховище відкрите → док завжди видно (визначено нижче)
 static void stash_restore(const std::string& addr);   // повернути вікно з простору (картки, нижче)
 static void cards_on_special(bool open);              // простір відкрили / закрили → картки
@@ -717,6 +724,7 @@ static void mag_kick() {
 // ===================== КЛІКИ =====================
 
 static void on_left_click(GtkButton* btn, gpointer user_data) {
+    if (g_ap_lp_fired) { g_ap_lp_fired = false; return; }
     // SUPER+LMB = Мега-кіл: вбиваємо всі процеси застосунку
     GdkModifierType state = {};
     GdkDisplay* display = gdk_display_get_default();
@@ -838,6 +846,7 @@ static void winpop_cancel_hide(WinHover* h) {
     if (h->hide_t) { g_source_remove(h->hide_t); h->hide_t = 0; }
 }
 static void winpop_show(WinHover* h) {
+    if (g_ap_is_open) return;   // поки розкрита панель дій — без попапу мініатюр
     const char* js = (const char*)g_object_get_data(G_OBJECT(h->btn), "wins");
     json wins = js ? json::parse(js, nullptr, false) : json();
     if (!wins.is_array() || wins.size() < 2) return;
@@ -1063,7 +1072,7 @@ static gboolean update_dock(gpointer user_data) {
             gtk_box_append(GTK_BOX(vbox), cnt);
 
             gtk_button_set_child(GTK_BUTTON(btn), vbox);
-            winpop_attach(btn);
+            // winpop_attach(btn);  // власник: попап зі списком вікон прибрано (дублює панель ПКМ)
 
             gtk_widget_set_tooltip_text(btn, info.name.c_str());
             gtk_widget_set_cursor_from_name(btn, "pointer");
@@ -1082,6 +1091,7 @@ static gboolean update_dock(gpointer user_data) {
             gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(gmid), 2);
             g_signal_connect(gmid, "released", G_CALLBACK(on_middle_click), btn);
             gtk_widget_add_controller(btn, GTK_EVENT_CONTROLLER(gmid));
+            actions_attach(btn);
 
             gtk_box_append(GTK_BOX(state->dock_box), btn);
             state->current_items[cls] = btn;
@@ -1290,7 +1300,7 @@ static gboolean check_autohide(gpointer user_data) {
     // Fullscreen перемагає все: ні whitelist, ні курсор знизу не витягують док поверх гри/відео.
     // «Док відсуває вікна» (dock_reserve): док завжди на місці, вікна закінчуються над ним.
     bool reserve = sysui::settings().dock_reserve;
-    bool should_show = reserve || mouse_bottom || ignored || g_no_window || stash_is_open() || g_genie_force_dock;
+    bool should_show = reserve || mouse_bottom || ignored || g_no_window || stash_is_open() || g_genie_force_dock || g_ap_is_open;
     // fullscreen: док не ховаємо (виїзд + в'їзд при швидкому гортанні столів давали дві копії доку),
     // а переносимо під вікна — fullscreen-вікно його накриває; видимість лишається, як була
     static int under = -1;
@@ -1303,8 +1313,11 @@ static gboolean check_autohide(gpointer user_data) {
     // зарезервована смуга = висота самої панелі (без прозорого запасу зверху під збільшення іконок)
     static int last_zone = -1;
     int zone = 0;
-    if (reserve && should_show) zone = std::max(0, gtk_widget_get_height(d->window) - mag_headroom());
+    if (reserve && should_show) zone = dock_plate_h();
+    // панель дій розкрита/анімується: плашка лише ПЕРЕКРИВАЄ вікна, резерв лишається як у спокої
+    if (g_ap_busy && last_zone >= 0) zone = last_zone;
     if (zone != last_zone) { gtk_layer_set_exclusive_zone(GTK_WINDOW(d->window), zone); last_zone = zone; }
+    dock_input_region();
 
     if (should_show != last_shown) {
         gtk_widget_set_visible(d->window, should_show);
@@ -1317,7 +1330,7 @@ static gboolean check_autohide(gpointer user_data) {
     // drop-подію для вікон, тому розпізнаємо сам жест: збіг зсувів вікна й курсора, потім зупинка над доком.
     static std::string drag_addr; static int last_wx = INT_MIN, last_wy = 0, last_cx = 0, last_cy = 0, still = 0;
     static bool following = false;
-    int dw = gtk_widget_get_width(d->window), dh = std::max(0, gtk_widget_get_height(d->window) - mag_headroom());
+    int dw = gtk_widget_get_width(d->window), dh = dock_plate_h();
     bool over_dock = should_show && dh > 0 && cy >= height - dh && cx >= (width - dw) / 2 && cx <= (width + dw) / 2;
     bool near_bottom = cy >= height - 250;   // стежимо заздалегідь: док з'являється лише біля самого низу
     if (g_get_monotonic_time() < g_no_drag_until) { following = false; last_wx = INT_MIN; }
@@ -2757,6 +2770,491 @@ static bool cards_gesture_restore() {
     return false;
 }
 
+#include <sys/stat.h>
+#include <cerrno>
+#include <csignal>
+#include <sstream>
+// ===================== Панель дій програми (ПКМ / довге утримання по іконці) =====================
+// НЕ окреме вікно: GtkRevealer g_ap_rev живе всередині тієї ж плашки доку (.dock-wrapper) НАД рядом іконок.
+// Розкриття → плашка доку росте вгору одним блоком (layer доку прив'язаний до низу), іконки на місці.
+// Клік повз / Esc: на час відкриття Hyprland-бінди bindn (НЕ споживають подію) на ЛКМ/ПКМ/Esc шлють
+// доку SIGWINCH (клік → закрити, якщо курсор поза плашкою) / SIGHUP (Esc → закрити). Бінди знімаються
+// при закритті та при старті доку. Таймери живуть лише поки панель відкрита.
+static GtkWidget *g_ap_rev = nullptr, *g_ap_btn = nullptr, *g_ap_panel = nullptr, *g_ap_plate = nullptr;
+static gint64 g_ap_open_us = 0;
+static bool g_ap_binds_on = false;
+static GtkCssProvider* g_ap_css = nullptr;
+static guint g_ap_vol_t = 0, g_ap_tick = 0, g_ap_close_t = 0; static int g_ap_vol_val = 0;
+
+static void ap_sh(const std::string& c) { std::string s = c + " >/dev/null 2>&1 &"; if (system(s.c_str())) {} }
+static std::string ap_trim(std::string s) { while (!s.empty() && (s.back() == '\n' || s.back() == ' ')) s.pop_back(); return s; }
+
+static void ap_binds(bool on) {
+    if (on == g_ap_binds_on) return;
+    g_ap_binds_on = on;
+    if (on) sysui::hypr_request("[[BATCH]]keyword bindn , mouse:272, exec, pkill -WINCH -x dock;"
+                                "keyword bindn , mouse:273, exec, pkill -WINCH -x dock;"
+                                "keyword bindn , Escape, exec, pkill -HUP -x dock");
+    else sysui::hypr_request("[[BATCH]]keyword unbind , mouse:272;keyword unbind , mouse:273;keyword unbind , Escape");
+}
+
+static void ap_close() {
+    if (!g_ap_is_open) return;
+    g_ap_is_open = false; g_ap_btn = nullptr;
+    if (g_ap_tick) { g_source_remove(g_ap_tick); g_ap_tick = 0; }
+    ap_binds(false);
+    dock_input_region(true);
+    if (g_ap_panel) gtk_widget_remove_css_class(g_ap_panel, "shown");   // спершу гасне вміст (80 мс)…
+    if (g_ap_close_t) g_source_remove(g_ap_close_t);
+    g_ap_close_t = g_timeout_add(80, +[](gpointer) -> gboolean {   // …потім плашка опускається (200 мс)
+        g_ap_close_t = 0;
+        if (!g_ap_is_open && g_ap_rev) {
+            gtk_revealer_set_transition_duration(GTK_REVEALER(g_ap_rev), 200);
+            gtk_revealer_set_reveal_child(GTK_REVEALER(g_ap_rev), FALSE);
+        }
+        return G_SOURCE_REMOVE; }, nullptr);
+}
+
+// Вікно доку має СТАЛУ висоту (DOCK_WIN_MIN_H, прозорий запас зверху), плашка притиснута до низу.
+// Інакше при рості/згортанні панелі дій шар змінював розмір, і Hyprland кадр-два показував
+// менший буфер на старій позиції → «підскок» доку вгору при закритті.
+static constexpr int DOCK_WIN_MIN_H = 460;
+static int g_ir_last = -2;
+static int dock_plate_h() {
+    if (!g_outer) return 0;
+    return std::max(0, gtk_widget_get_height(g_outer));
+}
+// кліки в прозорому запасі над доком мають іти у вікна під ним → input region лише по плашці
+// (+ запас під збільшені іконки). Під час анімації панелі — усе вікно (плашка міняє висоту щокадру).
+static void dock_input_region(bool force) {
+    if (!g_window || !g_outer || !gtk_widget_get_mapped(g_window)) return;
+    GdkSurface* s = gtk_native_get_surface(GTK_NATIVE(g_window));
+    if (!s) return;
+    int y0 = 0;
+    bool animating = g_ap_busy && !(g_ap_is_open && g_ap_rev && gtk_revealer_get_child_revealed(GTK_REVEALER(g_ap_rev)));
+    if (!animating) {
+        graphene_rect_t r;
+        if (!gtk_widget_compute_bounds(g_outer, g_window, &r)) return;
+        y0 = std::max(0, (int)r.origin.y - (g_ap_is_open ? 0 : mag_headroom()));
+    }
+    if (!force && y0 == g_ir_last) return;
+    g_ir_last = y0;
+    cairo_rectangle_int_t rc = { 0, y0, 10000, 10000 };
+    cairo_region_t* reg = cairo_region_create_rectangle(&rc);
+    gdk_surface_set_input_region(s, reg);
+    cairo_region_destroy(reg);
+}
+
+// кнопка: гліф + (необов'язково) підпис; підписи еліпсуються, щоб панель не розширювала плашку
+static GtkWidget* ap_button(const std::string& glyph, const std::string& label, const char* cls, std::function<void(GtkWidget*)> fn) {
+    GtkWidget* b = gtk_button_new();
+    gtk_widget_add_css_class(b, "ap-btn");
+    if (cls && *cls) gtk_widget_add_css_class(b, cls);
+    GtkWidget* bx = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_halign(bx, GTK_ALIGN_FILL);
+    if (!glyph.empty()) { GtkWidget* g = gtk_label_new(glyph.c_str()); gtk_widget_add_css_class(g, "ap-glyph"); gtk_box_append(GTK_BOX(bx), g); }
+    if (!label.empty()) {
+        GtkWidget* l = gtk_label_new(label.c_str());
+        gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(GTK_LABEL(l), 3);
+        gtk_widget_set_hexpand(l, TRUE); gtk_label_set_xalign(GTK_LABEL(l), glyph.empty() ? 0.5f : 0.0f);
+        g_object_set_data(G_OBJECT(b), "lbl", l);
+        gtk_box_append(GTK_BOX(bx), l);
+    }
+    gtk_button_set_child(GTK_BUTTON(b), bx);
+    gtk_widget_set_hexpand(b, TRUE);
+    auto* f = new std::function<void(GtkWidget*)>(fn);
+    g_signal_connect_data(b, "clicked", G_CALLBACK(+[](GtkButton* bb, gpointer p) { (*(std::function<void(GtkWidget*)>*)p)(GTK_WIDGET(bb)); }),
+                          f, +[](gpointer p, GClosure*) { delete (std::function<void(GtkWidget*)>*)p; }, (GConnectFlags)0);
+    return b;
+}
+static void ap_btn_label(GtkWidget* b, const char* t) {
+    if (GtkWidget* l = (GtkWidget*)g_object_get_data(G_OBJECT(b), "lbl")) gtk_label_set_text(GTK_LABEL(l), t);
+}
+// дрібна кнопка ряду керування: гліф над 1-слівним підписом
+static GtkWidget* ap_mini(const char* glyph, const char* label, const char* tip, const char* cls, std::function<void(GtkWidget*)> fn) {
+    GtkWidget* b = ap_button("", "", cls, fn);
+    gtk_widget_add_css_class(b, "ap-mini");
+    GtkWidget* bx = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget* g = gtk_label_new(glyph); gtk_widget_add_css_class(g, "ap-glyph");
+    GtkWidget* l = gtk_label_new(label); gtk_widget_add_css_class(l, "ap-mini-lbl");
+    gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(GTK_LABEL(l), 3);
+    gtk_box_append(GTK_BOX(bx), g); gtk_box_append(GTK_BOX(bx), l);
+    g_object_set_data(G_OBJECT(b), "lbl", l);
+    gtk_button_set_child(GTK_BUTTON(b), bx);
+    gtk_widget_set_tooltip_text(b, tip);
+    return b;
+}
+
+// повзунок 0..100 (+ відсоток праворуч); команда = prefix + значення (ціле або частка 0..1) + tail; не частіше 30 мс
+struct ApVol { std::string pre, tail; bool frac; };
+static ApVol g_ap_vol;
+static GtkWidget* ap_slider(double init, const std::string& cmd_prefix, bool fraction, const char* suffix, const char* icon) {
+    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget* il = gtk_label_new(icon); gtk_widget_add_css_class(il, "ap-lbl");
+    GtkWidget* sc = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 5);
+    gtk_scale_set_draw_value(GTK_SCALE(sc), FALSE);
+    gtk_range_set_increments(GTK_RANGE(sc), 5, 5);
+    gtk_widget_add_css_class(sc, "ap-scale");
+    gtk_widget_set_hexpand(sc, TRUE);
+    gtk_widget_set_size_request(sc, 60, -1);
+    gtk_range_set_value(GTK_RANGE(sc), init);
+    char pc[16]; snprintf(pc, sizeof pc, "%d%%", (int)(init + 0.5));
+    GtkWidget* pl = gtk_label_new(pc); gtk_widget_add_css_class(pl, "ap-lbl"); gtk_label_set_width_chars(GTK_LABEL(pl), 4);
+    g_object_set_data(G_OBJECT(sc), "pct", pl);
+    auto* info = new ApVol{cmd_prefix, suffix, fraction};
+    g_signal_connect_data(sc, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer p) {
+        g_ap_vol_val = (int)(gtk_range_get_value(r) + 0.5); g_ap_vol = *(ApVol*)p;
+        char t[16]; snprintf(t, sizeof t, "%d%%", g_ap_vol_val);
+        if (GtkWidget* l = (GtkWidget*)g_object_get_data(G_OBJECT(r), "pct")) gtk_label_set_text(GTK_LABEL(l), t);
+        if (g_ap_vol_t) return;
+        g_ap_vol_t = g_timeout_add(30, +[](gpointer) -> gboolean {
+            g_ap_vol_t = 0; char v[32];
+            if (g_ap_vol.frac) g_ascii_formatd(v, sizeof v, "%.2f", g_ap_vol_val / 100.0); else snprintf(v, sizeof v, "%d", g_ap_vol_val);
+            ap_sh(g_ap_vol.pre + v + g_ap_vol.tail);
+            return G_SOURCE_REMOVE;
+        }, nullptr);
+    }), info, +[](gpointer p, GClosure*) { delete (ApVol*)p; }, (GConnectFlags)0);
+    gtk_box_append(GTK_BOX(row), il); gtk_box_append(GTK_BOX(row), sc); gtk_box_append(GTK_BOX(row), pl);
+    return row;
+}
+
+static void ap_load_css() {
+    bool light = sysui::is_light_theme();
+    std::string acc = sysui::accent_ui();
+    std::string fg = light ? "#1d1d1f" : "#f2f2f2";
+    std::string fg2 = light ? "rgba(0,0,0,0.55)" : "rgba(255,255,255,0.60)";
+    std::string btn = light ? "rgba(0,0,0,0.07)" : "rgba(255,255,255,0.10)";
+    std::string btnh = light ? "rgba(0,0,0,0.13)" : "rgba(255,255,255,0.18)";
+    std::string btna = light ? "rgba(0,0,0,0.20)" : "rgba(0,0,0,0.25)";
+    std::string sep = light ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.10)";
+    std::string css =
+        // вміст панелі — без власного фону/рамки/тіні: його фон = сама плашка доку
+        ".ap-panel { padding: 8px 4px 6px 4px; opacity: 0; transform: translateY(8px);"
+        "  transition: opacity 80ms ease-in, transform 80ms ease-in; }\n"
+        ".ap-panel.shown { opacity: 1; transform: none;"
+        "  transition: opacity 190ms cubic-bezier(0.22,1,0.36,1) 70ms, transform 190ms cubic-bezier(0.22,1,0.36,1) 70ms; }\n"
+        ".ap-name { color: " + fg + "; font-weight: 700; font-size: 18px; }\n"
+        ".ap-status { color: " + fg2 + "; font-size: 14px; }\n"
+        ".ap-btn { min-height: 34px; border-radius: 10px; padding: 0 8px; border: none; box-shadow: none; background: " + btn + "; color: " + fg + "; font-size: 14px; }\n"
+        ".ap-btn:hover { background: " + btnh + "; }\n"
+        ".ap-btn:active { background: " + btna + "; }\n"
+        ".ap-btn.big { min-height: 40px; font-weight: 600; }\n"
+        ".ap-btn.red { background: #e5484d; color: #fff; } .ap-btn.red:hover { background: #f0616a; }\n"
+        ".ap-btn.green { background: #30a46c; color: #fff; } .ap-btn.green:hover { background: #3cb179; }\n"
+        ".ap-btn.accent { background: " + acc + "; color: #fff; }\n"
+        ".ap-btn.danger { background: rgba(229,72,77,0.16); color: " + std::string(light ? "#c62f35" : "#ff8a8e") + "; }\n"
+        ".ap-btn.danger:hover { background: rgba(229,72,77,0.30); }\n"
+        ".ap-btn.danger.armed { background: #e5484d; color: #fff; }\n"
+        ".ap-mini { min-height: 46px; padding: 2px 4px; }\n"
+        ".ap-mini-lbl { font-size: 13px; }\n"
+        ".ap-win { min-height: 36px; font-size: 14px; } .ap-x { min-width: 36px; min-height: 36px; padding: 0; font-size: 14px; }\n"
+        ".ap-glyph { font-size: 18px; }\n"
+        ".ap-sep { min-height: 1px; background: " + sep + "; margin: 2px 6px; }\n"
+        ".ap-lbl { color: " + fg2 + "; font-size: 13px; }\n"
+        ".ap-scale trough { min-height: 6px; border-radius: 3px; background: " + btn + "; }\n"
+        ".ap-scale highlight { background: " + acc + "; border-radius: 3px; }\n"
+        ".ap-scale slider { min-width: 14px; min-height: 14px; border-radius: 7px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.4); }\n";
+    if (!g_ap_css) {
+        g_ap_css = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(g_ap_css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    }
+    gtk_css_provider_load_from_string(g_ap_css, css.c_str());
+}
+
+static double ap_get_vol(const char* target) {
+    std::string o = exec(std::string("wpctl get-volume ") + target + " 2>/dev/null");
+    size_t p = o.find("Volume:");
+    return p == std::string::npos ? 0.0 : g_ascii_strtod(o.c_str() + p + 7, nullptr) * 100.0;   // не atof: локаль uk_UA має кому
+}
+static bool ap_muted(const char* target) {
+    return exec(std::string("wpctl get-volume ") + target + " 2>/dev/null").find("MUTED") != std::string::npos;
+}
+static std::string ap_dev_name(const char* target) {
+    std::string o = exec(std::string("wpctl inspect ") + target + " 2>/dev/null | grep -m1 'node.description' | cut -d'\"' -f2");
+    return ap_trim(o);
+}
+static void ap_mic_style(GtkWidget* b) {
+    bool m = ap_muted("@DEFAULT_AUDIO_SOURCE@");
+    if (m) gtk_widget_add_css_class(b, "red"); else gtk_widget_remove_css_class(b, "red");
+    ap_btn_label(b, m ? "Мікро вимкнено" : "Мікро увімкнено");
+    if (GtkWidget* bx = gtk_button_get_child(GTK_BUTTON(b)))
+        if (GtkWidget* g = gtk_widget_get_first_child(bx)) gtk_label_set_text(GTK_LABEL(g), m ? "\U000F036D" : "\U000F036C");   // nf-md-microphone_off / microphone
+}
+
+// SIGWINCH від bindn (ЛКМ/ПКМ будь-де): закрити, якщо курсор ПОЗА плашкою доку.
+// Клік у самому доку обробляє док (ПКМ по іншій іконці перемикає, повторний ПКМ закриває).
+static gboolean ap_on_click_sig(gpointer) {
+    if (!g_ap_is_open || !g_window || !g_ap_plate) return G_SOURCE_CONTINUE;
+    if (g_get_monotonic_time() - g_ap_open_us < 150000) return G_SOURCE_CONTINUE;   // той самий ПКМ, що відкрив
+    double cx = -1, cy = -1;
+    try { json j = json::parse(sysui::hypr_request("j/cursorpos")); cx = j.value("x", -1.0); cy = j.value("y", -1.0); }
+    catch (...) { return G_SOURCE_CONTINUE; }
+    int mw = 1920, mh = 1080; get_monitor_size(mw, mh);
+    int ww = gtk_widget_get_width(g_window), wh = gtk_widget_get_height(g_window);
+    graphene_rect_t r;
+    if (!gtk_widget_compute_bounds(g_ap_plate, g_window, &r)) return G_SOURCE_CONTINUE;
+    double x0 = (mw - ww) / 2.0 + r.origin.x, y0 = mh - wh + r.origin.y;
+    bool inside = cx >= x0 - 2 && cx <= x0 + r.size.width + 2 && cy >= y0 - 2 && cy <= y0 + r.size.height + 2;
+    if (!inside) ap_close();
+    return G_SOURCE_CONTINUE;
+}
+
+static int ap_proc_uid(int pid) {
+    struct stat st; std::string p = "/proc/" + std::to_string(pid);
+    return stat(p.c_str(), &st) == 0 ? (int)st.st_uid : -1;
+}
+static std::string ap_proc_info(int pid) {
+    if (pid <= 0) return "";
+    long rss = 0; { std::ifstream f("/proc/" + std::to_string(pid) + "/status"); std::string l;
+        while (std::getline(f, l)) if (l.rfind("VmRSS:", 0) == 0) { rss = atol(l.c_str() + 6); break; } }
+    double cpu = -1;
+    { std::ifstream f("/proc/" + std::to_string(pid) + "/stat"); std::string s; std::getline(f, s);
+      size_t rp = s.rfind(')');
+      if (rp != std::string::npos) {
+          std::istringstream is(s.substr(rp + 2)); std::vector<std::string> v; std::string t; while (is >> t) v.push_back(t);
+          if (v.size() > 19) {
+              double ticks = sysconf(_SC_CLK_TCK), ut = atof(v[11].c_str()) + atof(v[12].c_str()), st0 = atof(v[19].c_str());
+              std::ifstream u("/proc/uptime"); double up = 0; u >> up;
+              double el = up - st0 / ticks; if (el > 0.5) cpu = 100.0 * (ut / ticks) / el;
+          }
+      } }
+    char b[128];
+    if (cpu >= 0) snprintf(b, sizeof b, "PID %d · %.0f МБ · CPU %.1f%%", pid, rss / 1024.0, cpu);
+    else snprintf(b, sizeof b, "PID %d · %.0f МБ", pid, rss / 1024.0);
+    return b;
+}
+static void ap_force_kill(int pid, const std::string& addr) {
+    if (pid <= 1) return;
+    if (ap_proc_uid(pid) == 0 || (kill(pid, SIGKILL) != 0 && errno == EPERM)) {
+        ap_sh("pkexec kill -9 " + std::to_string(pid));   // root-процес: polkit-діалог, не sudo в терміналі
+        return;
+    }
+    ap_sh("pkill -9 -P " + std::to_string(pid));
+    (void)addr;
+}
+
+static GtkWidget* ap_build(GtkWidget* btn, const std::string& force_cls) {
+    const char* addr_c = (const char*)g_object_get_data(G_OBJECT(btn), "window-address");
+    const char* cls_c = (const char*)g_object_get_data(G_OBJECT(btn), "app-id");
+    std::string addr = addr_c ? addr_c : "", cls = cls_c ? cls_c : "";
+    std::string lcls = to_lower(force_cls.empty() ? cls : force_cls);
+    const char* tip = gtk_widget_get_tooltip_text(btn);
+    std::string name = tip ? tip : cls;
+    if (size_t nl = name.find('\n'); nl != std::string::npos) name.resize(nl);
+    std::string title; int pid = -1, nwin = 0; bool fs = false;
+    try {
+        for (auto& c : get_clients()) {
+            if (to_lower(c.value("class", "")) == to_lower(cls)) nwin++;
+            if (c.value("address", "") == addr) { title = c.value("title", ""); pid = c.value("pid", -1); fs = c.value("fullscreen", 0) != 0; }
+        }
+    } catch (...) {}
+
+    auto has = [&](std::initializer_list<const char*> l) { for (auto s : l) if (lcls.find(s) != std::string::npos) return true; return false; };
+    bool discord = has({"discord", "vesktop", "armcord", "legcord", "webcord"});
+    bool player = has({"spotify", "mpv", "vlc", "rhythmbox", "audacious", "strawberry", "lollypop", "clementine", "elisa", "amberol"});
+    std::string pl = lcls.find("spotify") != std::string::npos ? "playerctl -p spotify " : "playerctl ";
+
+    GtkWidget* panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_add_css_class(panel, "ap-panel");
+    gtk_widget_set_hexpand(panel, TRUE);
+    // НЕ вішати на панель gesture з CLAIM на "pressed": це deny-ить жести дочірніх GtkButton
+    // (кнопка claim-ить лише на release) → "clicked" не приходив, кнопки панелі не натискались (#199 р.6).
+
+    // шапка: ім'я + стан
+    GtkWidget* hd = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    GtkWidget* ln = gtk_label_new(name.c_str());
+    gtk_widget_add_css_class(ln, "ap-name"); gtk_label_set_xalign(GTK_LABEL(ln), 0);
+    gtk_label_set_ellipsize(GTK_LABEL(ln), PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(GTK_LABEL(ln), 3);
+    gtk_box_append(GTK_BOX(hd), ln);
+    std::string status;
+    if (discord) status = "● онлайн" + (title.empty() ? std::string() : " · " + title);
+    else if (player) { std::string m = ap_trim(exec(pl + "metadata --format '{{artist}} — {{title}}' 2>/dev/null")); status = (m.empty() || m == "—" || m == " —") ? "нічого не грає" : m; }
+    else status = nwin == 0 ? "не запущено" : nwin == 1 ? "1 вікно" : std::to_string(nwin) + (nwin < 5 ? " вікна" : " вікон");
+    GtkWidget* ls = gtk_label_new(status.c_str());
+    gtk_widget_add_css_class(ls, "ap-status"); gtk_label_set_xalign(GTK_LABEL(ls), 0);
+    gtk_label_set_ellipsize(GTK_LABEL(ls), PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(GTK_LABEL(ls), 3);
+    gtk_box_append(GTK_BOX(hd), ls);
+    gtk_box_append(GTK_BOX(panel), hd);
+
+    auto row = [](int sp) { GtkWidget* r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, sp); gtk_box_set_homogeneous(GTK_BOX(r), TRUE); return r; };
+
+    if (discord) {   // A. Discord
+        GtkWidget* r = row(8);
+        GtkWidget* mic = ap_button("\U000F036C", "Мікро", "big", [](GtkWidget* b) {
+            ap_sh("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle");
+            g_timeout_add(120, +[](gpointer p) -> gboolean { if (GTK_IS_BUTTON(p)) ap_mic_style(GTK_WIDGET(p)); return G_SOURCE_REMOVE; }, b);
+        });
+        ap_mic_style(mic);
+        gtk_box_append(GTK_BOX(r), mic);
+        gtk_box_append(GTK_BOX(r), ap_button("\U000F03F2", "У дзвінок", "big green", [addr](GtkWidget*) {   // nf-md-phone
+            if (!addr.empty()) ap_sh("hyprctl dispatch focuswindow address:" + addr); ap_close(); }));
+        gtk_box_append(GTK_BOX(panel), r);
+        gtk_box_append(GTK_BOX(panel), ap_slider(ap_get_vol("@DEFAULT_AUDIO_SINK@"), "wpctl set-volume @DEFAULT_AUDIO_SINK@ ", false, "%", "\U000F057E"));
+        std::string dv = ap_dev_name("@DEFAULT_AUDIO_SINK@"), di = ap_dev_name("@DEFAULT_AUDIO_SOURCE@");
+        GtkWidget* dl = gtk_label_new(("🔈 " + dv + "   🎤 " + di).c_str());
+        gtk_widget_add_css_class(dl, "ap-lbl"); gtk_label_set_xalign(GTK_LABEL(dl), 0); gtk_label_set_ellipsize(GTK_LABEL(dl), PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(GTK_LABEL(dl), 3);
+        gtk_box_append(GTK_BOX(panel), dl);
+    } else if (player) {   // B. Плеєр
+        GtkWidget* r = row(8);
+        gtk_box_append(GTK_BOX(r), ap_button("\U000F04AE", "", "", [pl](GtkWidget*) { ap_sh(pl + "previous"); }));   // skip_previous
+        bool playing = ap_trim(exec(pl + "status 2>/dev/null")) == "Playing";
+        GtkWidget* pp = ap_button(playing ? "\U000F03E4" : "\U000F040A", "", "accent", [pl](GtkWidget*) { ap_sh(pl + "play-pause"); });   // pause / play
+        gtk_box_append(GTK_BOX(r), pp);
+        gtk_box_append(GTK_BOX(r), ap_button("\U000F04AD", "", "", [pl](GtkWidget*) { ap_sh(pl + "next"); }));   // skip_next
+        gtk_box_append(GTK_BOX(panel), r);
+        std::string pv = exec(pl + "volume 2>/dev/null");
+        gtk_box_append(GTK_BOX(panel), ap_slider(g_ascii_strtod(pv.c_str(), nullptr) * 100.0, pl + "volume ", true, "", "\U000F057E"));
+        // стан/трек — раз на 1 с, лише поки панель відкрита (таймер знищує ap_close)
+        struct PT { std::string pl; GtkWidget *ls, *pp; };
+        if (g_ap_tick) g_source_remove(g_ap_tick);
+        g_ap_tick = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 1, +[](gpointer d) -> gboolean {
+            auto* t = (PT*)d;
+            if (!g_ap_is_open) return G_SOURCE_CONTINUE;
+            std::string m = ap_trim(exec(t->pl + "metadata --format '{{artist}} — {{title}}' 2>/dev/null"));
+            gtk_label_set_text(GTK_LABEL(t->ls), (m.empty() || m == "—" || m == " —") ? "нічого не грає" : m.c_str());
+            bool pl = ap_trim(exec(t->pl + "status 2>/dev/null")) == "Playing";
+            if (GtkWidget* bx = gtk_button_get_child(GTK_BUTTON(t->pp))) if (GtkWidget* g = gtk_widget_get_first_child(bx))
+                gtk_label_set_text(GTK_LABEL(g), pl ? "\U000F03E4" : "\U000F040A");
+            return G_SOURCE_CONTINUE;
+        }, new PT{pl, ls, pp}, +[](gpointer d) { delete (PT*)d; });
+    }
+
+    // C. Усі програми: список відкритих вікон цієї програми (клік → перейти, ✕ → закрити саме його) і ряд «Процес»
+    if (!addr.empty()) {
+        (void)fs;
+        int shown = 0;
+        try {
+            for (auto& c : get_clients()) {
+                if (to_lower(c.value("class", "")) != to_lower(cls) || shown >= 6) continue;
+                shown++;
+                std::string a = c.value("address", ""), t = c.value("title", "");
+                std::string ws = c.contains("workspace") ? c["workspace"].value("name", "") : "";
+                if (ws.rfind("special:", 0) == 0) ws = "сховано"; else ws = "стіл " + ws;
+                if (t.empty()) t = name;
+                GtkWidget* line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+                GtkWidget* go = gtk_button_new();
+                gtk_widget_add_css_class(go, "ap-btn"); gtk_widget_add_css_class(go, "ap-win");
+                gtk_widget_set_hexpand(go, TRUE);
+                GtkWidget* gb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+                GtkWidget* tl = gtk_label_new(t.c_str());
+                gtk_label_set_xalign(GTK_LABEL(tl), 0); gtk_label_set_ellipsize(GTK_LABEL(tl), PANGO_ELLIPSIZE_END);
+                gtk_label_set_max_width_chars(GTK_LABEL(tl), 3); gtk_widget_set_hexpand(tl, TRUE);
+                GtkWidget* wl = gtk_label_new(ws.c_str()); gtk_widget_add_css_class(wl, "ap-lbl");
+                gtk_box_append(GTK_BOX(gb), tl); gtk_box_append(GTK_BOX(gb), wl);
+                gtk_button_set_child(GTK_BUTTON(go), gb);
+                gtk_widget_set_tooltip_text(go, t.c_str());
+                auto* ga = new std::string(a);
+                g_signal_connect_data(go, "clicked", G_CALLBACK(+[](GtkButton*, gpointer p) {
+                    std::string ad = *(std::string*)p;
+                    bool stashed = false;
+                    try { for (auto& c : get_clients()) if (c.value("address", "") == ad && c.contains("workspace"))
+                        stashed = c["workspace"].value("name", "").rfind("special:", 0) == 0; } catch (...) {}
+                    ap_close();
+                    if (stashed) stash_restore(ad);
+                    else sysui::hypr_request("dispatch focuswindow address:" + ad);   // сам перемкне стіл
+                }), ga, +[](gpointer p, GClosure*) { delete (std::string*)p; }, (GConnectFlags)0);
+                gtk_box_append(GTK_BOX(line), go);
+                GtkWidget* x = gtk_button_new_with_label("✕");
+                gtk_widget_add_css_class(x, "ap-btn"); gtk_widget_add_css_class(x, "danger"); gtk_widget_add_css_class(x, "ap-x");
+                gtk_widget_set_tooltip_text(x, "Закрити це вікно");
+                auto* xa = new std::string(a);
+                g_signal_connect_data(x, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer p) {
+                    close_window_graceful(*(std::string*)p);
+                    if (GtkWidget* ln = gtk_widget_get_parent(GTK_WIDGET(b))) gtk_widget_set_visible(ln, FALSE);
+                }), xa, +[](gpointer p, GClosure*) { delete (std::string*)p; }, (GConnectFlags)0);
+                gtk_box_append(GTK_BOX(line), x);
+                gtk_box_append(GTK_BOX(panel), line);
+            }
+        } catch (...) {}
+
+        GtkWidget* sp = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0); gtk_widget_add_css_class(sp, "ap-sep");
+        gtk_box_append(GTK_BOX(panel), sp);
+        GtkWidget* w2 = row(4);
+        gtk_box_append(GTK_BOX(w2), ap_mini("\U000F05AD", "Закрити", "Закрити вікно (м'яко)", "danger", [addr](GtkWidget*) { close_window_graceful(addr); ap_close(); }));
+        gtk_box_append(GTK_BOX(w2), ap_mini("\U000F0453", "Перезапуск", "Перезапустити програму", "danger", [addr, cls, pid](GtkWidget*) {
+            std::string e = find_exec_for_class(cls);
+            close_window_graceful(addr);
+            struct RS { std::string e; int pid; int n; };
+            g_timeout_add(200, +[](gpointer d) -> gboolean {   // чекаємо вихід ≤3 с, тоді запуск
+                auto* r = (RS*)d;
+                if (r->pid > 0 && kill(r->pid, 0) == 0 && ++r->n < 15) return G_SOURCE_CONTINUE;
+                if (!r->e.empty()) launch_app(r->e);
+                delete r; return G_SOURCE_REMOVE;
+            }, new RS{e, pid, 0});
+            ap_close(); }));
+        gtk_box_append(GTK_BOX(w2), ap_mini("\U000F0A7A", "Примусово", "Примусово завершити (kill -9; root → pkexec)", "danger", [addr, pid](GtkWidget* b) {
+            if (!gtk_widget_has_css_class(b, "armed")) {   // перший клік — «Точно?», другий протягом 2 с — виконати
+                gtk_widget_add_css_class(b, "armed"); ap_btn_label(b, "Точно?");
+                g_object_ref(b);
+                g_timeout_add(2000, +[](gpointer p) -> gboolean {
+                    GtkWidget* bb = (GtkWidget*)p; gtk_widget_remove_css_class(bb, "armed"); ap_btn_label(bb, "Примусово"); g_object_unref(bb);
+                    return G_SOURCE_REMOVE; }, b);
+                return;
+            }
+            ap_force_kill(pid, addr); ap_close(); }));
+        gtk_box_append(GTK_BOX(panel), w2);
+        GtkWidget* il = gtk_label_new(ap_proc_info(pid).c_str());
+        gtk_widget_add_css_class(il, "ap-lbl"); gtk_label_set_xalign(GTK_LABEL(il), 0.5); gtk_label_set_ellipsize(GTK_LABEL(il), PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(GTK_LABEL(il), 3);
+        gtk_box_append(GTK_BOX(panel), il);
+    } else {
+        GtkWidget* r = row(8);
+        gtk_box_append(GTK_BOX(r), ap_button("\U000F040A", "Запустити", "accent", [cls](GtkWidget*) {
+            std::string e = find_exec_for_class(cls); if (!e.empty()) launch_app(e); ap_close(); }));
+        gtk_box_append(GTK_BOX(panel), r);
+    }
+    return panel;
+}
+
+static void ap_open(GtkWidget* btn, const std::string& force_cls = "") {
+    if (!g_ap_rev) return;
+    // повторний ПКМ: док перебудовує кнопки (події вікон), тож порівнюємо ще й за app-id
+    static std::string s_ap_id;
+    const char* idc = (const char*)g_object_get_data(G_OBJECT(btn), "app-id");
+    std::string id = idc ? idc : "";
+    if (g_ap_is_open && (g_ap_btn == btn || (!id.empty() && id == s_ap_id))) { s_ap_id.clear(); ap_close(); return; }
+    s_ap_id = id;
+    ap_load_css();
+    mag_reset();
+    bool switching = g_ap_is_open && gtk_revealer_get_child_revealed(GTK_REVEALER(g_ap_rev));
+    if (g_ap_tick) { g_source_remove(g_ap_tick); g_ap_tick = 0; }
+    if (g_ap_close_t) { g_source_remove(g_ap_close_t); g_ap_close_t = 0; }
+    g_ap_is_open = true; g_ap_busy = true; g_ap_btn = btn;
+    g_ap_open_us = g_get_monotonic_time();
+    GtkWidget* panel = ap_build(btn, force_cls);
+    g_ap_panel = panel;
+    gtk_revealer_set_child(GTK_REVEALER(g_ap_rev), panel);
+    gtk_revealer_set_transition_duration(GTK_REVEALER(g_ap_rev), 260);
+    gtk_revealer_set_reveal_child(GTK_REVEALER(g_ap_rev), TRUE);
+    // вміст проявляється з затримкою 70 мс (CSS), при перемиканні — одразу
+    g_timeout_add(switching ? 1 : 16, +[](gpointer p) -> gboolean {
+        if (g_ap_is_open && g_ap_panel == p) gtk_widget_add_css_class(GTK_WIDGET(p), "shown");
+        return G_SOURCE_REMOVE; }, panel);
+    ap_binds(true);
+    dock_input_region(true);   // анімація → усе вікно; при перемиканні — по плашці після layout
+    if (switching) g_timeout_add(60, +[](gpointer) -> gboolean { dock_input_region(true); return G_SOURCE_REMOVE; }, nullptr);
+}
+
+static void actions_attach(GtkWidget* btn) {
+    GtkGesture* rc = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), 3);
+    g_signal_connect(rc, "pressed", G_CALLBACK(+[](GtkGestureClick* g, int, double, double, gpointer b) {
+        gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED); ap_open(GTK_WIDGET(b)); }), btn);
+    gtk_widget_add_controller(btn, GTK_EVENT_CONTROLLER(rc));
+
+    GtkGesture* lp = gtk_gesture_long_press_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(lp), 1);
+    gtk_gesture_long_press_set_delay_factor(GTK_GESTURE_LONG_PRESS(lp), 0.8);   // ≈0.4 с
+    g_signal_connect(lp, "pressed", G_CALLBACK(+[](GtkGestureLongPress*, double, double, gpointer b) {
+        g_ap_lp_fired = true; ap_open(GTK_WIDGET(b)); }), btn);
+    gtk_widget_add_controller(btn, GTK_EVENT_CONTROLLER(lp));
+
+    GtkGesture* lc = gtk_gesture_click_new();   // новий натиск скидає прапорець «довге утримання вже відпрацювало»
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(lc), 1);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(lc), GTK_PHASE_CAPTURE);
+    g_signal_connect(lc, "pressed", G_CALLBACK(+[](GtkGestureClick*, int, double, double, gpointer) { g_ap_lp_fired = false; }), nullptr);
+    gtk_widget_add_controller(btn, GTK_EVENT_CONTROLLER(lc));
+}
+
 #include "dock_genie.h"
 
 static void activate(GtkApplication* app, gpointer) {
@@ -2787,6 +3285,8 @@ static void activate(GtkApplication* app, gpointer) {
     // Нерозтягуване вікно завжди дорівнює вмісту — інакше після зменшення доку лишались
     // прозорі краї, які перехоплювали кліки внизу екрана.
     gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
+    // …але висота стала (запас під панель дій); прозорий верх не ловить кліки — див. dock_input_region
+    gtk_widget_set_size_request(window, -1, DOCK_WIN_MIN_H);
     gtk_layer_init_for_window(GTK_WINDOW(window));
     gtk_layer_set_namespace(GTK_WINDOW(window), "dock");
     gtk_layer_set_layer(GTK_WINDOW(window), GTK_LAYER_SHELL_LAYER_TOP);
@@ -2841,8 +3341,28 @@ static void activate(GtkApplication* app, gpointer) {
     gtk_box_append(GTK_BOX(sys_box), ram_label);
 
     GtkWidget* wrapper = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_add_css_class(wrapper, "dock-wrapper");
+    gtk_widget_add_css_class(wrapper, "dock-row");
     gtk_widget_set_valign(wrapper, GTK_ALIGN_END);
+    gtk_widget_set_halign(wrapper, GTK_ALIGN_CENTER);
+    // плашка доку = вертикальний стовпчик: зверху панель дій (ревілер, згорнута), знизу ряд іконок.
+    // Розкриття ревілера → та сама плашка росте вгору, ряд іконок не рухається.
+    GtkWidget* plate = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(plate, "dock-wrapper");
+    gtk_widget_set_valign(plate, GTK_ALIGN_END);
+    g_ap_rev = gtk_revealer_new();
+    gtk_revealer_set_transition_type(GTK_REVEALER(g_ap_rev), GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+    gtk_revealer_set_transition_duration(GTK_REVEALER(g_ap_rev), 260);
+    gtk_revealer_set_reveal_child(GTK_REVEALER(g_ap_rev), FALSE);
+    g_signal_connect(g_ap_rev, "notify::child-revealed", G_CALLBACK(+[](GObject*, GParamSpec*, gpointer) {
+        bool rv = gtk_revealer_get_child_revealed(GTK_REVEALER(g_ap_rev));
+        // region оновлюємо після layout (idle), коли плашка вже має кінцеву висоту
+        g_idle_add(+[](gpointer) -> gboolean { dock_input_region(true); return G_SOURCE_REMOVE; }, nullptr);
+        if (rv) return;
+        if (!g_ap_is_open) { gtk_revealer_set_child(GTK_REVEALER(g_ap_rev), nullptr); g_ap_panel = nullptr; g_ap_busy = false; }
+    }), nullptr);
+    g_ap_plate = plate;
+    gtk_box_append(GTK_BOX(plate), g_ap_rev);
+    gtk_box_append(GTK_BOX(plate), wrapper);
 
     gtk_box_append(GTK_BOX(wrapper), apps_scrolled);
     gtk_box_append(GTK_BOX(wrapper), make_sep());
@@ -2876,6 +3396,10 @@ static void activate(GtkApplication* app, gpointer) {
     g_sys_box = sys_box;
     gtk_box_append(GTK_BOX(wrapper), sys_box);
     g_unix_signal_add(SIGUSR1, [](gpointer) -> gboolean { stash_toggle(); return G_SOURCE_CONTINUE; }, nullptr);
+    // панель дій: SIGWINCH = клік (bindn ЛКМ/ПКМ), SIGHUP = Esc; бінди, що лишились від попереднього доку, — зняти
+    g_unix_signal_add(SIGWINCH, ap_on_click_sig, nullptr);
+    g_unix_signal_add(SIGHUP, [](gpointer) -> gboolean { if (g_ap_is_open) ap_close(); return G_SOURCE_CONTINUE; }, nullptr);
+    g_ap_binds_on = true; ap_binds(false);
     // SIGUSR2: Alt+Tab (ignis/switcher.py) просить повернути сховане вікно на стіл; адреса — у $XDG_RUNTIME_DIR/mgos-dock-restore
     g_unix_signal_add(SIGUSR2, [](gpointer) -> gboolean {
         const char* rd = getenv("XDG_RUNTIME_DIR");
@@ -2893,10 +3417,11 @@ static void activate(GtkApplication* app, gpointer) {
     gtk_revealer_set_transition_type(GTK_REVEALER(revealer), GTK_REVEALER_TRANSITION_TYPE_NONE);
     gtk_revealer_set_transition_duration(GTK_REVEALER(revealer), 0);
     gtk_revealer_set_reveal_child(GTK_REVEALER(revealer), TRUE);
-    gtk_revealer_set_child(GTK_REVEALER(revealer), wrapper);
+    gtk_revealer_set_child(GTK_REVEALER(revealer), plate);
 
     gtk_widget_set_overflow(revealer, GTK_OVERFLOW_VISIBLE);
     gtk_widget_set_overflow(wrapper, GTK_OVERFLOW_VISIBLE);
+    gtk_widget_set_overflow(plate, GTK_OVERFLOW_VISIBLE);
     GtkWidget* outer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     g_outer = outer;
     gtk_widget_set_valign(outer, GTK_ALIGN_END);
@@ -2907,14 +3432,17 @@ static void activate(GtkApplication* app, gpointer) {
     g_mag_window = window;
     GtkEventController* mag_motion = gtk_event_controller_motion_new();
     g_signal_connect(mag_motion, "motion", G_CALLBACK(+[](GtkEventControllerMotion*, double x, double y, gpointer) {
-        g_pointer_in = true; g_px = x; g_py = y; mag_kick();
+        g_pointer_in = !g_ap_is_open; g_px = x; g_py = y; mag_kick();   // панель відкрита → без збільшення іконок
     }), nullptr);
     g_signal_connect(mag_motion, "leave", G_CALLBACK(+[](GtkEventControllerMotion*, gpointer) {
         g_pointer_in = false; mag_kick();
     }), nullptr);
     gtk_widget_add_controller(window, mag_motion);
     g_signal_connect(window, "unmap", G_CALLBACK(+[](GtkWidget*, gpointer) { mag_reset(); }), nullptr);
-    g_signal_connect(window, "map", G_CALLBACK(+[](GtkWidget*, gpointer) { mag_reset(); }), nullptr);
+    g_signal_connect(window, "map", G_CALLBACK(+[](GtkWidget*, gpointer) {
+        mag_reset(); g_ir_last = -2;
+        g_idle_add(+[](gpointer) -> gboolean { dock_input_region(true); return G_SOURCE_REMOVE; }, nullptr);
+    }), nullptr);
     gtk_widget_set_halign(outer, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(outer), revealer);
 
@@ -2924,7 +3452,7 @@ static void activate(GtkApplication* app, gpointer) {
 
     // запечений блюр під плашкою доку (центрований по горизонталі, притиснутий до низу)
     gtk_window_set_child(GTK_WINDOW(window), sysui::bb::underlay(window, outer, "dock", 20,
-        [wrapper](std::vector<GtkWidget*>& v) { v.push_back(wrapper); }, true, true));
+        [plate](std::vector<GtkWidget*>& v) { v.push_back(plate); }, true, true));
 
     auto* state = new DockState();
     state->dock_box   = dock_box;

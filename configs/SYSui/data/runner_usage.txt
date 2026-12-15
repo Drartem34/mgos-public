@@ -73,6 +73,9 @@ stoken-gui.desktop 0
 thunar-bulk-rename.desktop 0
 thunar-settings.desktop 0
 thunar.desktop 0
+unityhub-unity-editor-6000.3.30f1.desktop 0
+unityhub-unity-editor.desktop 0
+unityhub.desktop 0
 uxterm.desktop 0
 vesktop.desktop 0
 welcome.desktop 0
