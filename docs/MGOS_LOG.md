@@ -654,3 +654,58 @@
 - ✅ dock.cpp lsplash: (1) старт — на порожньому воркспейсі вся робоча область (reserved + gaps_out), інакше кеш/65%; (2) on_open читає ФІНАЛЬНУ геометрію вікна з j/clients і 280 мс (ease-out cubic) тягне margin+size шару заставки до неї, потім 60 мс і fade/scale (hide) — заставка «в'їжджає» у вікно; (3) fullscreen/без геометрії → старий fade.
 - ✅ наживо (kitty при 2 вікнах у тайлінгу): кадр 0,5 с — заставка посеред переходу до слота вікна (966..1429), через 0,15 с — зникла, вікно на місці, шар launch_splash=0.
 - 🟡 Не оцінено оком плавність у русі (лише кадри); анімація windowsIn паралельна, тайлінг-реflow сусідів не змінював.
+
+## 2026-12-19 — Liquid Glass: блюр і рамки Hyprland вимикаються на час режиму [Claude] ✅/🟡
+- ✅ ignis/mgset/backend.py: у режимі ≠ off liquid-glass.conf пише decoration:blur:enabled=false і general:border_size=0, layerrule blur не пишуться (бекап backend.py.pre_noblur). При off файл порожній → блюр/рамка з hyprland.conf.
+- ✅ SYSui/topbar.cpp eco_blur_apply(): після reload/зміни налаштувань НЕ повертає blur:enabled, якщо liquid_glass≠off (раніше topbar вмикав блюр назад на configreloaded); вікна не робляться непрозорими. Зібрано, topbar перезапущено.
+- ✅ наживо: diamond → blur 0, border 0; off → blur 1, border 3; назад diamond → 0/0.
+- ❌/🟡 НЕ зроблено (скарги власника): (1) на капсулах topbar/доку при liquid glass некрасивий білий «ореол»-обвід (скрін Image #4); (2) ефект скла слабкий, майже не видно. (3) повернуто питання: рамки заломлення мають лежати під вікнами/віджетами — не звірено. Задача #221 у борді.
+
+## 2026-12-19 — Liquid Glass: блюр НЕ вимикається, а легкий («крапля води») [Claude] ✅/🟡
+- Уточнення власника: у режимі скла блюр під вікнами/віджетами має бути, але легкий. Скасовано попереднє «блюр off»: backend.py у режимі пише blur enabled=true, size=2, passes=2, noise 0.01, contrast 1.0, brightness 1.05 + layerrule blur для віджетів mgOS; border_size=0 (рамки Hyprland вимкнені) лишається. topbar.cpp: eco_blur_apply знову не чіпає блюр через liquid_glass (повертає лише за hyprland_blur/eco).
+- ✅ наживо: diamond → blur=1 size=2 passes=2 border=0; off → blur з основного конфігу, border 3 (перевірено раніше).
+- 🟡 НЕ зроблено: білий ореол навколо капсул topbar/dock, слабкий візуальний ефект скла — задача #221.
+
+## 2026-12-19 — Liquid Glass: сильніший ефект + прибрано подвійний обвід віджетів [Claude] ✅/🟡
+- ✅ liquid_shader.py: DEPTH ×1.8, BEZEL ×1.7, FRES ×1.7, alpha грані 1.0 (fade 0..0.2), біле змішування ≤0.42 (бекап .pre_strong) → грань заломлення помітна на topbar/dock/капсулах.
+- ✅ SYSui/data/liquid-glass.css: прибрано власну 1px рамку, inset-блиск і сильний градієнт (давали «подвійне кільце» разом із шейдером); бекап .pre_strong.
+- ✅ grim (topbar, dock): видна одинарна світла грань з заломленням.
+- 🟡 Не вирішено: зеленкуватий «ореол» довкола капсул topbar/clock (layerrule blur на всю поверхню шару, а не капсулу); сила режимів glass/water/frost не звірялась; на stable не публікувалось.
+
+## 2026-12-19 — Liquid Glass: прибрано жадібну суцільну білу лінію [Claude] ✅/🟡
+- Скарга: біла лінія грані «жахлива». liquid_shader.py: BEZEL ×1.0 (було 1.7), біле змішування Френеля ≤0.18 (було 0.42), світла кромка 0.10, spec 0.12; глибина заломлення ×1.8 лишена — грань тепер переважно заломлений фон, а не білий.
+- ✅ grim topbar/dock: тонка скляна грань без суцільного білого кільця.
+- 🟡 Оцінка «красиво/достатньо сильно» — за власником; зеленкуватий ореол капсул лишається; на stable не публікувалось.
+
+## 2026-12-19 — Liquid Glass: прибрано ореол блюру навколо капсул [Claude] ✅/🟡
+- Причина: layerrule blur ignore_alpha 0.01 + box-shadow 0 8px 24px у liquid-glass.css → блюрилась вся «тінь» навколо капсул (сіро-зелений блоб). Фікс: BLUR_RULES ignore_alpha 0.25 (liquid_shader.py), box-shadow: none у liquid-glass.css (бекап .pre_strong).
+- ✅ grim topbar: блюр лише під капсулами, без ореолу. 🟡 Інші віджети (cc, runner, OSD, popover) не перевірялись; на stable не публікувалось.
+
+## 2026-12-19 — Liquid Glass: повна перезбірка SYSui, діагноз «подвійної рамки» дока [Claude] 🟡
+- ✅ ./build.sh --restart (усі модулі) — щоб у всіх віджетах був bb::enabled()==false при liquid_glass≠off (запечений блюр не мішає). Не перевірено оком на cc/runner/OSD.
+- ❌ НЕ виправлено (скарга власника): (1) у доку «блок у блоці»/подвійна рамка: плагін mgos-glass малює грань по прямокутнику layer-а (dock: radius 20, pill H 62, side 8, WIDGETS у plugins/mgos-glass/main.cpp:61), а видима пластина .dock-wrapper менша/зсунута (~5–8 px) → зовнішнє кільце + внутрішня пластина. Рішення: dock.cpp пише alloc .dock-wrapper у $XDG_RUNTIME_DIR/mgos-dock-plate (як mgos-topbar-capsules від topbar.cpp caps_export) і плагін використовує його замість pill-евристики. (2) у topbar-капсул усередині є власний колір (фон CSS rgba 0.28) — розглянути прозоріший фон при liquid_glass.
+
+## 2026-12-19 — Liquid Glass: діагноз «рамка на весь екран при відкритті віджета» [Claude] ❌ не виправлено
+- Скарга (скрін CC): при відкритті control_center/інших віджетів грань скла малюється по всьому екрану, хоча картка мала. Причина та сама, що в доку: плагін mgos-glass бере прямокутник ВСЬОГО layer-а (WIDGETS у plugins/mgos-glass/main.cpp:60), а layer віджета на весь екран/більший за видиму картку.
+- План (єдине рішення для дока, CC, runner, OSD, popover): sysui::bb::underlay уже знаходить прямокутник child (under_locate) → писати його у $XDG_RUNTIME_DIR/mgos-plates/<namespace> («x y w h r», логічні px від кута layer-а), видаляти на unmap; плагін для namespace з таким файлом використовує його замість rect layer-а/pill-евристики (як уже для topbar capsules). Після зміни плагіна: make у ~/.local/share/mgos/plugins/mgos-glass + перезавантажити плагін (hyprctl plugin unload/load) — обережно, не ламати сесію; kiosk не чіпати.
+
+## 2026-12-19 — Liquid Glass: темний квадрат у капсулі трею [Claude] ✅
+- liquid-glass.css: `.tray-icon` (+hover/active/image) без фону/рамки/тіні — прибрано темний квадрат навколо іконки Spotify у капсулі. ✅ grim (right topbar). 🟡 Лише dark-секція; light-тему не перевіряв.
+
+## 2026-12-19 — Liquid Glass: КОРІНЬ проблеми — ефект малюється screen_shader-ом ПОВЕРХ усього [Claude] ❌ потрібна переробка плагіна
+- Скарга: док «сам себе перекошує» (іконки, що виступають над плашкою, спотворюються гранню). Причина: mgos-glass працює через decoration:screen_shader, який обробляє ВЖЕ зібраний кадр — тобто заломлення накладається поверх вікон/віджетів, а не під ними. Усі попередні симптоми (рамка на весь екран, подвійна рамка, спотворення вмісту) — наслідки цього.
+- Правильне рішення: плагін має малювати скло в окремому проході ДО вікон/шарів mgOS (hook RENDER_STAGE: після RENDER_POST_WALLPAPER / перед RENDER_PRE_WINDOWS (+ bottom/background layers) — копія фонового фреймбуфера → власний шейдер (заломлення країв по rect-ах plates) → малюється під вікнами та віджетами; віджет/вікно потім ложиться зверху без спотворень. Rect-и: plates з bb::underlay (див. запис про mgos-plates) та capsules topbar. screen_shader для режиму не використовувати.
+- Це окрема велика задача (C++ плагін Hyprland 0.53, hyprpm недоступний без sudo — збірка make вручну), робити у свіжій сесії; kiosk не чіпати.
+
+## 2026-12-19 — Пауза відео-шпалер при 75% покриття; блюр повністю вимкнений у Liquid Glass [Claude] 🟡
+- ✅ Поріг «пауза під вікнами» 85%→75% (topbar.cpp, pixel_wallpaper.cpp): вікно на ~80% екрана тепер ставить відео на паузу.
+- ✅ Режим скла: decoration:blur:enabled=false (backend.py), layerrule «blur on» не пишуться, eco_blur_apply не вмикає блюр при liquid_glass≠off (topbar.cpp). liquid-glass.conf перегенеровано, getoption blur:enabled = 0.
+- 🟡 Оком не перевірено (бульбашка годинника); при вимкненні скла блюр має повернутись — не тестувалось; sync/git не робились.
+
+## 2026-12-19 — Liquid Glass: рамка доку = реальна плашка [Claude] ✅/🟡
+- dock.cpp: dock_plate_export (таймер 100 мс, лише при зміні) пише bounds .dock-wrapper у $XDG_RUNTIME_DIR/mgos-dock-plate; плагін mgos-glass для namespace dock бере їх замість pill-евристики (62px/8px), fallback лишився. Плагін перезібрано (бекап main.cpp.pre_dockplate) і перезавантажено.
+- ✅ grim: грань доку збігається з плашкою. 🟡 Не перевірено: розкрита панель дій доку (плашка росте вгору), CC/runner/OSD (ті ж проблеми з rect-ом layer-а), дві рамки під іконками при genie; stable не публікувалось.
+
+## 2026-12-19 — Liquid Glass: текст капсул, скло не лізе на острівець/OSD; ВАЖЛИВО про джерело [Claude] ✅/🟡
+- ✅ liquid-glass.css: білий текст/іконки з тінню в .module-box (читабельно на світлих шпалерах, grim). ✅ плагін mgos-glass: капсули topbar не малюються під megumin_osd/volume/brightness/notify OSD (острівець) — оком не перевірено, бо острівця не було на екрані.
+- ⚠ Джерело правди — ~/.config/SYSui і ~/.config/ignis, НЕ recovery/configs: sync_from_system.sh перезаписує recovery з системи. Мої раніші правки (поріг паузи 75%, блюр off у склі, dock_plate_export) довелось повторити в ~/.config; тепер там.

@@ -393,7 +393,7 @@ static std::string mpv_ipc(const std::string& cmd) {
     return out;
 }
 // Пауза відео-шпалери: поки вікно на весь екран («Пауза відео-шпалер» або «запечений» блюр)
-// і поки вікна закривають ≥85% екрана («Пауза під вікнами»; як у піксельних шпалер).
+// і поки вікна закривають ≥75% екрана («Пауза під вікнами»; як у піксельних шпалер).
 // Від батареї паузу ставить mgos-power. Знімаємо паузу лише якщо ставили її ми.
 static bool g_wp_covered = false;
 static void eco_wallpaper_pause(bool fs) {
@@ -426,7 +426,7 @@ static void eco_blur_apply() {
     bool overlay = false;
     for (auto& [ns, n] : g_eco_overlays) if (n > 0) { overlay = true; break; }
     (void)overlay;
-    bool want = st.hyprland_blur && !st.eco_effects;
+    bool want = st.hyprland_blur && !st.eco_effects && st.liquid_glass == "off";   // у режимі скла блюру нема
     if ((int)want == g_eco_applied) return;
     g_eco_applied = want;
     sysui::hypr_request(std::string("keyword decoration:blur:enabled ") + (want ? "true" : "false"));
@@ -1580,7 +1580,7 @@ static void activate(GtkApplication* app, gpointer user_data) {
         check_theme(twd);
         reload_wal_timer(nullptr);
     });
-    // раз на секунду, лише коли грають відео-шпалери: чи закривають вікна ≥85% кожного монітора
+    // раз на секунду, лише коли грають відео-шпалери: чи закривають вікна ≥75% кожного монітора
     g_timeout_add_seconds(1, [](gpointer) -> gboolean {
         bool cov = false;
         if (access("/tmp/mpv-socket", F_OK) == 0 && sysui::settings().wp_pause_covered) {
@@ -1604,7 +1604,7 @@ static void activate(GtkApplication* app, gpointer user_data) {
                             double px = (i + 0.5) * mw / 32, py = (j + 0.5) * mh / 18;
                             for (auto& q : r) if (px >= q[0] && px < q[2] && py >= q[1] && py < q[3]) { hit++; break; }
                         }
-                    if (hit < 0.85 * 32 * 18) { cov = false; break; }
+                    if (hit < 0.75 * 32 * 18) { cov = false; break; }
                 }
             } catch (...) { cov = false; }
         }

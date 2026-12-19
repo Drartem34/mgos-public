@@ -217,7 +217,11 @@ def liquid_params(mode, intensity, settings=None):
         out[f"decoration:blur:{opt}"] = str(max(1, round(lerp(base[opt], p[opt]))))
     for opt in ("noise", "contrast", "brightness", "vibrancy", "vibrancy_darkness"):
         out[f"decoration:blur:{opt}"] = f"{lerp(base[opt], p[opt]):.4f}"
-    out["decoration:blur:enabled"] = "true"
+    # «Рідке скло»: блюр Hyprland ЛЕГКИЙ — як крапля води (мала радіус/кількість проходів), під вікнами й віджетами
+    out["decoration:blur:enabled"] = "false"
+    out["decoration:blur:size"] = "2"; out["decoration:blur:passes"] = "2"
+    out["decoration:blur:noise"] = "0.0100"; out["decoration:blur:contrast"] = "1.0000"; out["decoration:blur:brightness"] = "1.0500"
+    out["general:border_size"] = "0"   # власні рамки Hyprland на час режиму вимкнено — грань малює скло; при off — border_size з hyprland.conf
     out["decoration:active_opacity"] = f"{lerp(1.0, p['active']):.3f}"
     out["decoration:inactive_opacity"] = f"{lerp(1.0, p['inactive']):.3f}"
     # v4: рамку Hyprland (колір, border_size) НЕ чіпаємо — власник хоче свою рамку; скло лежить ПІД вікном
@@ -248,7 +252,7 @@ def write_liquid_conf(settings):
             for _ in path:
                 ind = ind[:-4]; lines.append(f"{ind}}}")
         from mgset.liquid_shader import BLUR_RULES
-        lines += [f"layerrule = {r}" for r in BLUR_RULES]   # блюр під усіма віджетами mgOS
+        lines += [f"layerrule = {r}" for r in BLUR_RULES if not r.startswith("blur on")]   # блюру в режимі скла нема
     LIQUID_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = str(LIQUID_FILE) + ".tmp"
     with open(tmp, "w") as f: f.write("\n".join(lines) + "\n")

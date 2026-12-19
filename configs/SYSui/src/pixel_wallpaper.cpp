@@ -389,7 +389,7 @@ static void sec_worker() {
                 if (mo.value("x", 0) == gx && mo.value("y", 0) == gy) st.ws = mo["activeWorkspace"].value("id", -1);
         } catch (...) {}
         st.fs = fullscreen_now();
-        st.covered = st.pause_cov && !st.fs && covered_fraction(gx, gy, gw, gh, st.ws) >= 0.85;
+        st.covered = st.pause_cov && !st.fs && covered_fraction(gx, gy, gw, gh, st.ws) >= 0.75;
         if (g_want_asound) st.asound = asound_running();
         { std::lock_guard<std::mutex> lk(g_sec_mx); g_sec = st; }
         std::this_thread::sleep_for(std::chrono::seconds(1));

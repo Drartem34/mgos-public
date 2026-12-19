@@ -43,7 +43,7 @@ WIDGETS = {
     "notify_osd": dict(radius=18.0), "dock_cards": dict(radius=18.0), "dock_stash": dict(radius=18.0),
     "about": dict(radius=22.0), "mgos_welcome": dict(radius=22.0), "launch_splash": dict(radius=30.0),
 }
-BLUR_RULES = [f"blur on, ignore_alpha 0.01, match:namespace {ns}" for ns in WIDGETS] + \
+BLUR_RULES = [f"blur on, ignore_alpha 0.25, match:namespace {ns}" for ns in WIDGETS] + \
              ["xray on, match:namespace topbar", "xray off, match:namespace dock"]
 MAX_REGIONS = 32  # = MAXR у плагіні
 
@@ -127,10 +127,10 @@ uniform vec2 lg_res;
 uniform float lg_scale;         // масштаб монітора (BEZEL/DEPTH задані в логічних px)
 
 const vec3  IOR   = vec3({f(nr)}, {f(ng)}, {f(nb)});
-const float DEPTH = {f(m['depth'] * k)};
-const float BEZEL = {f(m['bezel'] * max(k, 0.3))};
+const float DEPTH = {f(m['depth'] * k * 1.8)};
+const float BEZEL = {f(m['bezel'] * max(k, 0.3) * 1.0)};
 const float ROUGH = {f(m['rough'])};
-const float FRES  = {f(m['fres'] * max(k, 0.3))};
+const float FRES  = {f(m['fres'] * max(k, 0.3) * 1.7)};
 
 float sdRound(vec2 p, vec2 b, float r) {{
     vec2 q = abs(p) - b + r;
@@ -186,11 +186,11 @@ void main() {{
     float cosT = clamp(nrm.z, 0.0, 1.0);
     float R0 = pow((IOR.g - 1.0) / (IOR.g + 1.0), 2.0);
     float F = R0 + (1.0 - R0) * pow(1.0 - cosT, 5.0);
-    col = mix(col, vec3(1.0), clamp(F * FRES * 0.9 + 0.06, 0.0, 0.6));          // чисто біле скло, без кольору
-    col += vec3(1.0) * smoothstep(0.62, 0.95, x) * (1.0 - smoothstep(0.95, 1.0, x)) * 0.35 * FRES;  // світла кромка
+    col = mix(col, vec3(1.0), clamp(F * FRES * 0.3, 0.0, 0.18));          // чисто біле скло, без кольору
+    col += vec3(1.0) * smoothstep(0.62, 0.95, x) * (1.0 - smoothstep(0.95, 1.0, x)) * 0.10 * FRES;  // світла кромка
     float spec = pow(max(dot(nrm, normalize(vec3(-0.5, -0.6, 0.62))), 0.0), 30.0);
-    col += vec3(spec * 0.35 * FRES);
-    float a = lg_par[ri].y * smoothstep(0.0, 0.45, x) * 0.8;                  // fade разом з вікном; плавно в глибину
+    col += vec3(spec * 0.12 * FRES);
+    float a = lg_par[ri].y * smoothstep(0.0, 0.2, x) * 1.0;                  // fade разом з вікном; плавно в глибину
     fragColor = vec4(mix(base.rgb, clamp(col, 0.0, 1.0), a), base.a);
 }}
 """

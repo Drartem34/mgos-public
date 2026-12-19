@@ -1,5 +1,5 @@
 #version 300 es
-// mgOS «Рідке скло» v4 — Алмаз: n_d=2.417, V_d=55.3. Згенеровано mgset/liquid_shader.py — не редагувати.
+// mgOS «Рідке скло» v4 — Вода: n_d=1.333, V_d=55.7. Згенеровано mgset/liquid_shader.py — не редагувати.
 // Лінза — скляна пластина ПІД вікном/віджетом, трохи більша за нього: видно лише її грань ЗОВНІ контуру.
 precision highp float;
 in vec2 v_texcoord;
@@ -12,11 +12,11 @@ uniform vec4 lg_par[32];       // radius, alpha, level (0 тайл, 1 плав.,
 uniform vec2 lg_res;
 uniform float lg_scale;         // масштаб монітора (BEZEL/DEPTH задані в логічних px)
 
-const vec3  IOR   = vec3(2.40419, 2.41700, 2.42981);
-const float DEPTH = 15.90000;
-const float BEZEL = 7.42000;
+const vec3  IOR   = vec3(1.33001, 1.33300, 1.33599);
+const float DEPTH = 33.04800;
+const float BEZEL = 8.64000;
 const float ROUGH = 0.00000;
-const float FRES  = 0.79500;
+const float FRES  = 0.73440;
 
 float sdRound(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + r;
@@ -72,10 +72,10 @@ void main() {
     float cosT = clamp(nrm.z, 0.0, 1.0);
     float R0 = pow((IOR.g - 1.0) / (IOR.g + 1.0), 2.0);
     float F = R0 + (1.0 - R0) * pow(1.0 - cosT, 5.0);
-    col = mix(col, vec3(1.0), clamp(F * FRES * 0.9 + 0.06, 0.0, 0.6));          // чисто біле скло, без кольору
-    col += vec3(1.0) * smoothstep(0.62, 0.95, x) * (1.0 - smoothstep(0.95, 1.0, x)) * 0.35 * FRES;  // світла кромка
+    col = mix(col, vec3(1.0), clamp(F * FRES * 0.3, 0.0, 0.18));          // чисто біле скло, без кольору
+    col += vec3(1.0) * smoothstep(0.62, 0.95, x) * (1.0 - smoothstep(0.95, 1.0, x)) * 0.10 * FRES;  // світла кромка
     float spec = pow(max(dot(nrm, normalize(vec3(-0.5, -0.6, 0.62))), 0.0), 30.0);
-    col += vec3(spec * 0.35 * FRES);
-    float a = lg_par[ri].y * smoothstep(0.0, 0.45, x) * 0.8;                  // fade разом з вікном; плавно в глибину
+    col += vec3(spec * 0.12 * FRES);
+    float a = lg_par[ri].y * smoothstep(0.0, 0.2, x) * 1.0;                  // fade разом з вікном; плавно в глибину
     fragColor = vec4(mix(base.rgb, clamp(col, 0.0, 1.0), a), base.a);
 }

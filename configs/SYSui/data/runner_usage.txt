@@ -39,7 +39,7 @@ io.mrarm.mcpelauncher.desktop 0
 jconsole-java-openjdk.desktop 0
 jshell-java-openjdk.desktop 0
 kitty.desktop 1
-megumin-settings.desktop 0
+megumin-settings.desktop 1
 micro.desktop 0
 minecraft-launcher.desktop 0
 mpv.desktop 0

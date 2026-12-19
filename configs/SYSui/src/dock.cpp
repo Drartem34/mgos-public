@@ -3012,6 +3012,23 @@ static bool cards_gesture_restore() {
 // доку SIGWINCH (клік → закрити, якщо курсор поза плашкою) / SIGHUP (Esc → закрити). Бінди знімаються
 // при закритті та при старті доку. Таймери живуть лише поки панель відкрита.
 static GtkWidget *g_ap_rev = nullptr, *g_ap_btn = nullptr, *g_ap_panel = nullptr, *g_ap_plate = nullptr;
+// видима плашка доку → $XDG_RUNTIME_DIR/mgos-dock-plate («x y w h r», логічні px від кута layer-а) для плагіна mgos-glass
+static gboolean dock_plate_export(gpointer) {
+    static std::string last;
+    const char* rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt || !g_ap_plate || !g_window) return G_SOURCE_CONTINUE;
+    graphene_rect_t r; std::string out;
+    if (gtk_widget_get_mapped(g_ap_plate) && gtk_widget_compute_bounds(g_ap_plate, g_window, &r) && r.size.width > 3) {
+        char ln[96]; snprintf(ln, sizeof ln, "%d %d %d %d 22\n", (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height);
+        out = ln;
+    }
+    if (out == last) return G_SOURCE_CONTINUE;
+    last = out;
+    std::string pp = std::string(rt) + "/mgos-dock-plate", tmp = pp + ".tmp";
+    if (out.empty()) { unlink(pp.c_str()); return G_SOURCE_CONTINUE; }
+    if (FILE* f = fopen(tmp.c_str(), "w")) { fputs(out.c_str(), f); fclose(f); rename(tmp.c_str(), pp.c_str()); }
+    return G_SOURCE_CONTINUE;
+}
 static gint64 g_ap_open_us = 0;
 static bool g_ap_binds_on = false;
 static GtkCssProvider* g_ap_css = nullptr;
@@ -3592,6 +3609,7 @@ static void activate(GtkApplication* app, gpointer) {
         if (!g_ap_is_open) { gtk_revealer_set_child(GTK_REVEALER(g_ap_rev), nullptr); g_ap_panel = nullptr; g_ap_busy = false; }
     }), nullptr);
     g_ap_plate = plate;
+    g_timeout_add(100, dock_plate_export, nullptr);
     gtk_box_append(GTK_BOX(plate), g_ap_rev);
     gtk_box_append(GTK_BOX(plate), wrapper);
 

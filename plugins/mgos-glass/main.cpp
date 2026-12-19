@@ -120,9 +120,37 @@ static void collect(PHLMONITOR mon, std::vector<SReg>& out) {
             float       a = ls->m_alpha->value();
             if (ls->m_namespace == "topbar") {
                 loadCaps();
-                for (auto& c : g_caps)
-                    push(p.x + c.x, p.y + c.y, c.w, c.h, c.r, a, 2, true);
+                // острівець/OSD (megumin_osd, *_osd) лежить над topbar → скло капсул під ним не малюємо
+                std::vector<std::array<float, 4>> cover;
+                for (auto& oref : mon->m_layerSurfaceLayers[3]) {
+                    auto ol = oref.lock();
+                    if (!ol || !ol->m_mapped || ol->isFadedOut())
+                        continue;
+                    const auto& n = ol->m_namespace;
+                    if (n == "megumin_osd" || n == "volume_osd" || n == "brightness_osd" || n == "notify_osd") {
+                        Vector2D op = ol->m_realPosition->value(), oz = ol->m_realSize->value();
+                        cover.push_back({(float)op.x, (float)op.y, (float)(op.x + oz.x), (float)(op.y + oz.y)});
+                    }
+                }
+                for (auto& c : g_caps) {
+                    bool hidden = false;
+                    for (auto& o : cover)
+                        if (p.x + c.x < o[2] && p.x + c.x + c.w > o[0] && p.y + c.y < o[3] && p.y + c.y + c.h > o[1])
+                            hidden = true;
+                    if (!hidden)
+                        push(p.x + c.x, p.y + c.y, c.w, c.h, c.r, a, 2, true);
+                }
                 continue;
+            }
+            if (ls->m_namespace == "dock") { // реальна плашка з $XDG_RUNTIME_DIR/mgos-dock-plate
+                if (const char* rt = getenv("XDG_RUNTIME_DIR")) {
+                    std::ifstream pf(std::string(rt) + "/mgos-dock-plate");
+                    float         px, py, pw, ph, pr;
+                    if (pf >> px >> py >> pw >> ph >> pr) {
+                        push(p.x + px, p.y + py, pw, ph, pr, a, 2, true);
+                        continue;
+                    }
+                }
             }
             float x = p.x, y = p.y, w = z.x, h = z.y;
             if (s.pillH > 0) {
