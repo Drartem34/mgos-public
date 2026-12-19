@@ -7,7 +7,7 @@ Kingdom Two Crowns.desktop 0
 Lossless Scaling.desktop 0
 Modrinth App.desktop 0
 Proton 9.0.desktop 0
-Steam Linux Runtime 3.0 (sniper).desktop 1
+Steam Linux Runtime 3.0 (sniper).desktop 0
 Uncrashed  FPV Drone Simulator.desktop 0
 ai.storyteller.photocraft.desktop 0
 antigravity-ide.desktop 0
@@ -38,7 +38,7 @@ io.github.seadve.Kooha.desktop 0
 io.mrarm.mcpelauncher.desktop 0
 jconsole-java-openjdk.desktop 0
 jshell-java-openjdk.desktop 0
-kitty.desktop 0
+kitty.desktop 1
 megumin-settings.desktop 0
 micro.desktop 0
 minecraft-launcher.desktop 0
@@ -51,7 +51,7 @@ org.flameshot.Flameshot.desktop 0
 org.gnome.DiskUtility.desktop 0
 org.gnome.FileRoller.desktop 0
 org.gnome.Meld.desktop 0
-org.gnome.Nautilus.desktop 0
+org.gnome.Nautilus.desktop 1
 org.gnome.baobab.desktop 0
 org.kde.fancontrol.gui.desktop 0
 org.openrgb.OpenRGB.desktop 0
@@ -65,7 +65,7 @@ qv4l2.desktop 0
 qvidcap.desktop 0
 reflector-simple.desktop 0
 ru.linux_gaming.PortProton.desktop 0
-spotify-launcher.desktop 1
+spotify-launcher.desktop 3
 stacer.desktop 0
 steam.desktop 0
 stoken-gui-small.desktop 0

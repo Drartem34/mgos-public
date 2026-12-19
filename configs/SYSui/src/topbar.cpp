@@ -164,18 +164,18 @@ static const char* CSS_BASE = R"(
 * { font-family: "JetBrainsMono Nerd Font", "SF Pro Display", sans-serif; font-size: 14px; outline: none; box-shadow: none; }
 window, window.background { background: transparent; }
 
-.ignis-bar-inner { padding: 5px 10px; }
+.ignis-bar-inner { padding: 6px 12px; }
 
 .module-box {
-    border-radius: 10px;
-    padding: 0 10px;
-    min-height: 30px;
+    border-radius: 14px;
+    padding: 0 12px;
+    min-height: 32px;
     /* анімації — спільні класи .live/.live-soft із sysui_common.h */
-    margin: 0 3px;
+    margin: 0 4px;
 }
 
 /* Воркспейси */
-.ws-btn { padding: 0 6px; margin: 3px 1px; border-radius: 8px; }
+.ws-btn { padding: 0 7px; margin: 4px 2px; border-radius: 10px; }
 .ws-btn.occupied { font-weight: bold; }
 .ws-btn.active { font-weight: bold; min-width: 25px; }
 
@@ -194,9 +194,9 @@ window, window.background { background: transparent; }
 
 
 /* Spotify міні-віджет: дві окремі бульбашки — обкладинка і назва */
-.music-art-box { padding: 0 4px; }
-.music-art { border-radius: 6px; min-width: 22px; min-height: 22px; }
-.music-title-box { padding: 0 12px 0 10px; }
+.music-art-box { padding: 0 6px; }
+.music-art { border-radius: 8px; min-width: 22px; min-height: 22px; }
+.music-title-box { padding: 0 14px 0 11px; }
 .music-icon { color: #1DB954; font-size: 15px; margin-right: 8px; }
 .music-title { font-weight: bold; }
 )";
@@ -1367,9 +1367,35 @@ static void bb_draw(GtkDrawingArea* a, cairo_t* cr, int w, int h, gpointer) {
         cairo_restore(cr);
     }
 }
+// «Рідке скло» v4: геометрія кожної капсули → $XDG_RUNTIME_DIR/mgos-topbar-capsules (плагін mgos-glass малює
+// скляну грань під кожною капсулою окремо). Пишеться лише при зміні; у стилі macOS — одна смуга на всю ширину.
+static void caps_export() {
+    static std::string last;
+    const char* rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt || !g_bb_area || !topbar_window) return;
+    std::string out;
+    if (gtk_widget_has_css_class(topbar_window, "macos")) {
+        graphene_rect_t r;
+        if (gtk_widget_compute_bounds(g_bb_area, topbar_window, &r))
+            out = "0 0 " + std::to_string((int)r.size.width) + " " + std::to_string((int)r.size.height) + " 0\n";
+    } else {
+        std::vector<GtkWidget*> v; bb_collect(gtk_widget_get_last_child(gtk_widget_get_parent(g_bb_area)), v);
+        for (GtkWidget* b : v) {
+            graphene_rect_t r;
+            if (!gtk_widget_compute_bounds(b, topbar_window, &r) || r.size.width < 3) continue;
+            char ln[96]; snprintf(ln, sizeof ln, "%d %d %d %d 10\n", (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height);
+            out += ln;
+        }
+    }
+    if (out == last) return;
+    last = out;
+    std::string p = std::string(rt) + "/mgos-topbar-capsules", tmp = p + ".tmp";
+    if (FILE* f = fopen(tmp.c_str(), "w")) { fputs(out.c_str(), f); fclose(f); rename(tmp.c_str(), p.c_str()); }
+}
 static gboolean bb_watch(gpointer) {
     static std::string last;
     if (!g_bb_area) return G_SOURCE_CONTINUE;
+    caps_export();
     if (!sysui::bb::enabled()) { if (!last.empty()) { last.clear(); gtk_widget_queue_draw(g_bb_area); } return G_SOURCE_CONTINUE; }
     std::vector<graphene_rect_t> rs; std::string k = bb_rects(g_bb_area, rs);
     k += std::to_string(sysui::bb::current_mtime()) + (gtk_widget_has_css_class(topbar_window, "macos") ? "m" : "");

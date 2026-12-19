@@ -1,5 +1,5 @@
 {
-  "enabled": true,
+  "enabled": false,
   "columns": 3,
   "position": "center",
   "only_empty": false,

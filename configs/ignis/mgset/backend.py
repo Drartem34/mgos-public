@@ -183,6 +183,102 @@ def write_blur_conf(settings):
         pass
 
 
+# ━━ «Рідке скло» (BETA) ━━ власні пресети поверх розмиття Hyprland: блюр + напівпрозорість вікон + «грань» рамки.
+# Значення режиму — це 100% інтенсивності; між 0 і 100% — лінійно від налаштувань mgOS за замовчуванням.
+LIQUID_FILE = Path.home() / ".config" / "hypr" / "liquid-glass.conf"
+LIQUID_MODES = [("off", "Вимк."), ("glass", "Скло"), ("diamond", "Алмаз"), ("water", "Вода"), ("frost", "Іній")]
+LIQUID_PRESETS = {
+    # прозоре скло: чисте, трохи світліше, тонка біла грань (v4: усі грані — лише білі)
+    "glass":   dict(size=7, passes=3, noise=0.004, contrast=1.00, brightness=1.08, vibrancy=0.30, vibrancy_darkness=0.10,
+                    active=0.86, inactive=0.78, border="rgba(ffffff8c) rgba(ffffff2e) rgba(ffffff73) 45deg"),
+    # алмаз: різке «заломлення» (мало проходів), високий контраст і насиченість, «іскра» шуму, призматична грань
+    "diamond": dict(size=3, passes=2, noise=0.035, contrast=1.45, brightness=1.15, vibrancy=0.75, vibrancy_darkness=0.35,
+                    active=0.88, inactive=0.80, border="rgba(ffffffb3) rgba(ffffff3d) rgba(ffffff99) 60deg"),
+    # вода: глибоке м'яке розмиття, приглушений контраст, синьо-бірюзова грань
+    "water":   dict(size=12, passes=4, noise=0.002, contrast=0.78, brightness=1.04, vibrancy=0.45, vibrancy_darkness=0.20,
+                    active=0.82, inactive=0.72, border="rgba(ffffff80) rgba(ffffff29) rgba(ffffff66) 135deg"),
+    # іній: матове зерно, світле, майже без кольору
+    "frost":   dict(size=10, passes=4, noise=0.070, contrast=0.85, brightness=1.20, vibrancy=0.08, vibrancy_darkness=0.0,
+                    active=0.84, inactive=0.76, border="rgba(ffffff99) rgba(ffffff47) 90deg"),
+}
+LIQUID_DEFAULTS = {"liquid_glass": "off", "liquid_intensity": 60}
+
+
+def liquid_params(mode, intensity, settings=None):
+    """Параметри Hyprland для режиму; None — вимкнено."""
+    p = LIQUID_PRESETS.get(mode)
+    if not p: return None
+    t = max(0, min(100, int(intensity))) / 100.0
+    s = settings or {}
+    base = {opt: float(blur_value(k, s.get(k, BLUR_DEFAULTS[k]))) for k, opt, *_ in BLUR_SPEC}
+    lerp = lambda a, b: a + (b - a) * t
+    out = {}
+    for opt in ("size", "passes"):
+        out[f"decoration:blur:{opt}"] = str(max(1, round(lerp(base[opt], p[opt]))))
+    for opt in ("noise", "contrast", "brightness", "vibrancy", "vibrancy_darkness"):
+        out[f"decoration:blur:{opt}"] = f"{lerp(base[opt], p[opt]):.4f}"
+    out["decoration:blur:enabled"] = "true"
+    out["decoration:active_opacity"] = f"{lerp(1.0, p['active']):.3f}"
+    out["decoration:inactive_opacity"] = f"{lerp(1.0, p['inactive']):.3f}"
+    # v4: рамку Hyprland (колір, border_size) НЕ чіпаємо — власник хоче свою рамку; скло лежить ПІД вікном
+    # v2: фізичне заломлення (Снелліус/Френель/Аббе/TIR) — власний screen_shader з геометрією віджетів mgOS
+    from mgset.liquid_shader import write_shader
+    sh = write_shader(mode, intensity)
+    if sh: out["decoration:screen_shader"] = sh
+    return out
+
+
+def write_liquid_conf(settings):
+    """~/.config/hypr/liquid-glass.conf — підключається ПІСЛЯ blur-user.conf лише в hyprland.conf mgOS (kiosk/rime не чіпає)."""
+    prm = liquid_params(settings.get("liquid_glass", "off"), settings.get("liquid_intensity", 60), settings)
+    lines = ["# ━━ mgOS: «Рідке скло» (BETA) з «Налаштувань» → Вигляд. Файл перезаписується. ━━"]
+    if prm:
+        from mgset.liquid_shader import PLUGIN_SO
+        if PLUGIN_SO.exists():   # v4: плагін живої геометрії (лише цей конфіг mgOS, kiosk його не підключає)
+            lines.append(f"plugin = {PLUGIN_SO}")
+        sec = {}
+        for k, v in prm.items():
+            path = k.split(":")
+            sec.setdefault(tuple(path[:-1]), []).append((path[-1], v))
+        for path, kv in sec.items():
+            ind = ""
+            for p in path:
+                lines.append(f"{ind}{p} {{"); ind += "    "
+            lines += [f"{ind}{k} = {v}" for k, v in kv]
+            for _ in path:
+                ind = ind[:-4]; lines.append(f"{ind}}}")
+        from mgset.liquid_shader import BLUR_RULES
+        lines += [f"layerrule = {r}" for r in BLUR_RULES]   # блюр під усіма віджетами mgOS
+    LIQUID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = str(LIQUID_FILE) + ".tmp"
+    with open(tmp, "w") as f: f.write("\n".join(lines) + "\n")
+    os.replace(tmp, LIQUID_FILE)
+    hc = Path.home() / ".config" / "hypr" / "hyprland.conf"
+    try:
+        if "liquid-glass.conf" not in hc.read_text():
+            with open(hc, "a") as fh: fh.write("source = ~/.config/hypr/liquid-glass.conf    # «Рідке скло» (BETA) з Налаштувань\n")
+    except Exception:
+        pass
+    return prm
+
+
+def hypr_is_mgos():
+    """True, якщо працює Hyprland mgOS (не kiosk/rime з власним -c конфігом) — лише тоді застосовуємо наживо."""
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit(): continue
+        try:
+            if (d / "comm").read_text().strip() not in ("Hyprland", ".Hyprland-wrapp"): continue
+            args = (d / "cmdline").read_bytes().split(b"\0")
+        except Exception:
+            continue
+        if b"-c" in args or b"--config" in args:
+            i = args.index(b"-c") if b"-c" in args else args.index(b"--config")
+            cfg = args[i + 1].decode(errors="ignore") if i + 1 < len(args) else ""
+            return cfg.endswith("hypr/hyprland.conf")
+        return True
+    return False
+
+
 # Масштаб інтерфейсу: лише «чисті» масштаби, за яких роздільність ділиться без залишку (як у mgos-display)
 SCALE_CANDIDATES = [1, 1.2, 1.25, 4 / 3, 1.5, 1.6, 5 / 3, 2, 2.4, 2.5, 3]
 DISPLAY_OVERRIDES = Path.home() / ".config" / "mgos" / "display.conf"

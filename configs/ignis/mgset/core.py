@@ -169,6 +169,8 @@ class MeguminSettings(PagesNetMixin, PagesLookMixin, PagesInputMixin, PagesSyste
             elif key.startswith("blur_"):
                 subprocess.Popen(["hyprctl", "keyword", f"decoration:blur:{blur_option(key)}", blur_value(key, value)], stdout=DEVNULL, stderr=DEVNULL)
                 write_blur_conf(self.settings)
+            elif key in ("liquid_glass", "liquid_intensity"):
+                self.apply_liquid_glass()
             elif key == "kbd_light" and KBD_LED:
                 subprocess.Popen(["brightnessctl", "-q", "-d", KBD_LED.name, "set", str(int(value))], stdout=DEVNULL, stderr=DEVNULL)
             elif key.startswith("ui_scale:"):
@@ -196,6 +198,20 @@ class MeguminSettings(PagesNetMixin, PagesLookMixin, PagesInputMixin, PagesSyste
             elif key == "screen_brightness":
                 subprocess.Popen(["brightnessctl", "-q", "set", f"{max(1, value)}%"], stdout=DEVNULL, stderr=DEVNULL)
         except Exception: pass
+
+    def apply_liquid_glass(self):
+        """«Рідке скло» (BETA): файл для наступних входів + наживо через hyprctl (лише в сесії mgOS, не kiosk/rime).
+        Вимкнення — hyprctl reload: повертає blur-user.conf, рамку pywal і непрозорі вікна точно як було."""
+        prm = write_liquid_conf(self.settings)
+        if not hypr_is_mgos(): return
+        if prm:
+            from mgset.liquid_shader import BLUR_RULES
+            # screen_shader спершу порожній — щоб Hyprland перечитав перегенерований файл з тим самим шляхом
+            batch = ";".join(["keyword decoration:screen_shader [[EMPTY]]"] + [f"keyword {k} {v}" for k, v in prm.items()]
+                             + [f"keyword layerrule {r}" for r in BLUR_RULES])
+            subprocess.Popen(["hyprctl", "--batch", batch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.Popen(["hyprctl", "reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def launch_app(self, cmd, close_ui=False):
         subprocess.Popen(cmd, shell=True, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

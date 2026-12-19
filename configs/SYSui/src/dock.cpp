@@ -783,16 +783,247 @@ static void on_middle_click(GtkGestureClick* gesture, int, double, double, gpoin
     }
 }
 
+// ---------- #220 анімація запуску: пружинна іконка + велике скляне вікно-заставка (layer launch_splash) ----------
+// Живе в процесі доку (без окремих демонів). Заставка — розміром майбутнього вікна програми (вікно того ж класу або
+// запам'ятована геометрія класу; інакше 65% екрана по центру), скругленням як decoration:rounding, без обводки;
+// блюр — layerrule у hyprland.conf. Зникає (fade + легке scale) на openwindow з відповідним класом або сама через 10 с.
+// Перемикач — launch_anim (Налаштування → Вигляд → Ефекти). Поки заставка діє, genie-«ріст з іконки» не запускаємо.
+namespace lsplash {
+static GtkWidget* win = nullptr;      // заставка
+static GtkWidget* box = nullptr;      // скляна плашка (анімується CSS-класами)
+static GtkWidget* bicon = nullptr;    // іконка в доку, що пружинить
+static std::string want;              // клас вікна, яке чекаємо (lower)
+static guint t_out = 0, t_kill = 0;
+static unsigned gen = 0;
+static int cur_x = 0, cur_y = 0, cur_w = 0, cur_h = 0, mon_x = 0, mon_y = 0;   // поточний прямокутник заставки (відносно монітора)
+static guint t_morph = 0;
+
+static bool enabled() {
+    const auto& S = sysui::settings();
+    return S.launch_anim && S.animations && !S.eco_effects && !getenv("MGOS_KIOSK");
+}
+static std::string geom_path() { const char* h = getenv("HOME"); return std::string(h ? h : "/tmp") + "/.cache/mgos-launch-geom.json"; }
+static json geom_db() {
+    try { std::ifstream f(geom_path()); json j = json::parse(f); if (j.is_object()) return j; } catch (...) {}
+    return json::object();
+}
+// запам'ятати, де з'явилось вікно класу (відносно монітора) — наступна заставка буде такого ж розміру
+static void geom_save(const std::string& addr, const std::string& cls) {
+    try {
+        json mons = json::parse(sysui::hypr_request("j/monitors"));
+        for (auto& c : json::parse(sysui::hypr_request("j/clients"))) {
+            if (c.value("address", "") != addr || c.value("fullscreen", 0) != 0) continue;
+            int mid = c.value("monitor", -1), mx = 0, my = 0;
+            for (auto& m : mons) if (m.value("id", -2) == mid) { mx = m.value("x", 0); my = m.value("y", 0); }
+            json db = geom_db();
+            db[cls] = {(int)c["at"][0] - mx, (int)c["at"][1] - my, (int)c["size"][0], (int)c["size"][1]};
+            std::ofstream(geom_path()) << db.dump();
+            return;
+        }
+    } catch (...) {}
+}
+static void stop_bounce() {
+    if (!bicon) return;
+    gtk_widget_remove_css_class(bicon, "spring-launch");
+    g_object_unref(bicon); bicon = nullptr;
+}
+static void destroy_now() {
+    if (t_morph) { g_source_remove(t_morph); t_morph = 0; }
+    if (t_kill) { g_source_remove(t_kill); t_kill = 0; }
+    if (win) { gtk_window_destroy(GTK_WINDOW(win)); win = nullptr; box = nullptr; }
+}
+// плавне зникнення: заставка розчиняється і трохи збільшується, потім шар знищується
+static void hide() {
+    want.clear();
+    if (t_out) { g_source_remove(t_out); t_out = 0; }
+    stop_bounce();
+    if (!win) return;
+    if (box) { gtk_widget_remove_css_class(box, "ls-in"); gtk_widget_add_css_class(box, "ls-out"); }
+    if (t_kill) g_source_remove(t_kill);
+    t_kill = g_timeout_add(380, [](gpointer) -> gboolean { t_kill = 0; destroy_now(); return G_SOURCE_REMOVE; }, nullptr);
+}
+static void ensure_css(int radius) {
+    static GtkCssProvider* p = nullptr;
+    if (!p) {
+        p = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(p), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
+    }
+    std::string css =
+        "window.ls-win { background: transparent; }"
+        ".launch-splash { background: rgba(30, 30, 38, 0.30); border: none; box-shadow: none; padding: 0;"
+        "  border-radius: " + std::to_string(radius) + "px;"
+        "  transition: opacity 260ms cubic-bezier(0.22,1,0.36,1), transform 340ms cubic-bezier(0.34,1.4,0.64,1);"
+        "  opacity: 0; transform: scale(0.94); }"
+        ".launch-splash.ls-in { opacity: 1; transform: none; }"
+        ".launch-splash.ls-out { opacity: 0; transform: scale(1.035); transition: opacity 340ms ease-out, transform 340ms ease-out; }"
+        ".launch-splash label { color: rgba(255,255,255,0.92); font-size: 17px; font-weight: 600; }";
+    gtk_css_provider_load_from_string(p, css.c_str());
+}
+// тонка біла дуга з градієнтним хвостом, що плавно обертається
+static void draw_arc(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
+    double t = g_get_monotonic_time() / 1e6;
+    double cx = w / 2.0, cy = h / 2.0, r = std::min(w, h) / 2.0 - 3;
+    double head = fmod(t * 2 * M_PI / 0.95, 2 * M_PI);              // оберт ≈ 0,95 с
+    double len = M_PI * (0.95 + 0.35 * sin(t * 2.2));               // дуга «дихає»
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_width(cr, 3.0);
+    cairo_set_source_rgba(cr, 1, 1, 1, 0.10);                        // ледь видима доріжка
+    cairo_arc(cr, cx, cy, r, 0, 2 * M_PI); cairo_stroke(cr);
+    const int N = 48;
+    for (int i = 0; i < N; i++) {                                    // хвіст: від прозорого до білого
+        double a0 = head - len + len * i / N, a1 = head - len + len * (i + 1) / N + 0.01;
+        double k = (i + 1.0) / N;
+        cairo_set_source_rgba(cr, 1, 1, 1, 0.95 * k * k);
+        cairo_arc(cr, cx, cy, r, a0, a1); cairo_stroke(cr);
+    }
+}
+static void show(const std::string& id, const std::string& icon_name, const std::string& title, GtkWidget* dock_icon) {
+    if (!enabled() || id.empty()) return;
+    destroy_now();
+    if (t_out) { g_source_remove(t_out); t_out = 0; }
+    stop_bounce();
+    want = to_lower(id); gen++;
+    if (dock_icon) { bicon = GTK_WIDGET(g_object_ref(dock_icon)); gtk_widget_add_css_class(bicon, "spring-launch"); }
+    // геометрія: монітор під фокусом; вікно того ж класу / запам'ятована / 65% по центру
+    int mx = 0, my = 0, mw = 1920, mh = 1080, gx = -1, gy = 0, gw = 0, gh = 0, radius = 12;
+    try {
+        for (auto& m : json::parse(sysui::hypr_request("j/monitors"))) if (m.value("focused", false)) {
+            double sc = m.value("scale", 1.0), pw = m.value("width", 1920), ph = m.value("height", 1080);
+            if (m.value("transform", 0) % 2) std::swap(pw, ph);
+            mx = m.value("x", 0); my = m.value("y", 0); mw = (int)std::lround(pw / sc); mh = (int)std::lround(ph / sc);
+        }
+        radius = json::parse(sysui::hypr_request("j/getoption decoration:rounding")).value("int", 12);
+        for (auto& c : json::parse(sysui::hypr_request("j/clients"))) {
+            if (to_lower(c.value("class", "")) == want && c.value("fullscreen", 0) == 0 && c["workspace"].value("id", 0) > 0) {
+                gw = c["size"][0]; gh = c["size"][1]; gx = (int)c["at"][0] - mx; gy = (int)c["at"][1] - my; break;
+            }
+        }
+        if (gx < 0) { json db = geom_db(); if (db.contains(want)) { gx = db[want][0]; gy = db[want][1]; gw = db[want][2]; gh = db[want][3]; } }
+    } catch (...) {}
+    try {   // порожній воркспейс: тайлінг дасть вікну всю робочу область (за вирахуванням барів і gaps_out)
+        int wsid = 0; double sc = 1; json rsv;
+        for (auto& m : json::parse(sysui::hypr_request("j/monitors"))) if (m.value("focused", false)) { wsid = m["activeWorkspace"].value("id", 0); rsv = m.value("reserved", json::array()); }
+        int tiled = 0;
+        for (auto& c : json::parse(sysui::hypr_request("j/clients"))) if (c["workspace"].value("id", -1) == wsid && !c.value("floating", false) && c.value("mapped", true)) tiled++;
+        if (wsid > 0 && tiled == 0 && rsv.is_array() && rsv.size() == 4) {
+            int go = json::parse(sysui::hypr_request("j/getoption general:gaps_out")).value("custom", std::string("")).empty() ? 0 : 0;
+            (void)go; (void)sc;
+            std::string gs = json::parse(sysui::hypr_request("j/getoption general:gaps_out")).value("custom", std::string("10 10 10 10"));
+            int g = 10; try { g = std::stoi(gs); } catch (...) {}
+            gx = (int)rsv[0] + g; gy = (int)rsv[1] + g; gw = mw - (int)rsv[0] - (int)rsv[2] - 2 * g; gh = mh - (int)rsv[1] - (int)rsv[3] - 2 * g;
+        }
+    } catch (...) {}
+    if (gx < 0 || gy < 0 || gw < 120 || gh < 120 || gx + gw > mw + 4 || gy + gh > mh + 4) {
+        gw = mw * 65 / 100; gh = mh * 65 / 100; gx = (mw - gw) / 2; gy = (mh - gh) / 2;
+    }
+    cur_x = gx; cur_y = gy; cur_w = gw; cur_h = gh; mon_x = mx; mon_y = my;
+    ensure_css(radius);
+    win = gtk_window_new();
+    gtk_widget_add_css_class(win, "ls-win");
+    gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
+    gtk_layer_init_for_window(GTK_WINDOW(win));
+    gtk_layer_set_namespace(GTK_WINDOW(win), "launch_splash");
+    gtk_layer_set_layer(GTK_WINDOW(win), GTK_LAYER_SHELL_LAYER_TOP);
+    gtk_layer_set_keyboard_mode(GTK_WINDOW(win), GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+    gtk_layer_set_exclusive_zone(GTK_WINDOW(win), -1);
+    gtk_layer_set_anchor(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
+    gtk_layer_set_anchor(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+    gtk_layer_set_margin(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_TOP, gy);
+    gtk_layer_set_margin(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_LEFT, gx);
+    gtk_widget_set_size_request(win, gw, gh);
+    box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(box, "launch-splash");
+    gtk_widget_set_can_target(box, FALSE);
+    GtkWidget* inner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
+    gtk_widget_set_valign(inner, GTK_ALIGN_CENTER); gtk_widget_set_vexpand(inner, TRUE);
+    gtk_widget_set_halign(inner, GTK_ALIGN_CENTER);
+    GtkWidget* img = gtk_image_new_from_icon_name(icon_displayable(icon_name) ? icon_name.c_str() : "application-x-executable");
+    gtk_image_set_pixel_size(GTK_IMAGE(img), std::clamp(std::min(gw, gh) / 4, 72, 144));
+    gtk_box_append(GTK_BOX(inner), img);
+    GtkWidget* lbl = gtk_label_new(title.c_str());
+    gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(lbl), 32);
+    gtk_box_append(GTK_BOX(inner), lbl);
+    GtkWidget* spin = gtk_drawing_area_new();
+    gtk_widget_set_size_request(spin, 34, 34);
+    gtk_widget_set_halign(spin, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(spin, 6);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(spin), draw_arc, nullptr, nullptr);
+    gtk_widget_add_tick_callback(spin, [](GtkWidget* w, GdkFrameClock*, gpointer) -> gboolean { gtk_widget_queue_draw(w); return G_SOURCE_CONTINUE; }, nullptr, nullptr);
+    gtk_box_append(GTK_BOX(inner), spin);
+    gtk_box_append(GTK_BOX(box), inner);
+    gtk_window_set_child(GTK_WINDOW(win), box);
+    gtk_window_present(GTK_WINDOW(win));
+    if (GdkSurface* s = gtk_native_get_surface(GTK_NATIVE(win))) {   // кліки проходять крізь заставку
+        cairo_region_t* r = cairo_region_create(); gdk_surface_set_input_region(s, r); cairo_region_destroy(r);
+    }
+    g_timeout_add(40, [](gpointer d) -> gboolean {   // перший кадр прихований, далі пружна поява
+        if (GPOINTER_TO_UINT(d) == gen && box) gtk_widget_add_css_class(box, "ls-in");
+        return G_SOURCE_REMOVE;
+    }, GUINT_TO_POINTER(gen));
+    t_out = g_timeout_add_seconds(10, [](gpointer) -> gboolean { t_out = 0; hide(); return G_SOURCE_REMOVE; }, nullptr);
+}
+struct Morph { int x0, y0, w0, h0, x1, y1, w1, h1; gint64 t0; unsigned g; };
+static gboolean morph_step(gpointer d) {
+    auto* m = (Morph*)d;
+    if (m->g != gen || !win) { t_morph = 0; delete m; return G_SOURCE_REMOVE; }
+    double k = std::min(1.0, (g_get_monotonic_time() - m->t0) / 280000.0);
+    double e = 1 - pow(1 - k, 3);   // ease-out cubic
+    auto L = [&](int a, int b) { return (int)std::lround(a + (b - a) * e); };
+    cur_x = L(m->x0, m->x1); cur_y = L(m->y0, m->y1); cur_w = L(m->w0, m->w1); cur_h = L(m->h0, m->h1);
+    gtk_layer_set_margin(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_TOP, cur_y);
+    gtk_layer_set_margin(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_LEFT, cur_x);
+    gtk_widget_set_size_request(win, cur_w, cur_h);
+    if (k >= 1.0) { t_morph = 0; delete m; g_timeout_add(60, [](gpointer) -> gboolean { hide(); return G_SOURCE_REMOVE; }, nullptr); return G_SOURCE_REMOVE; }
+    return G_SOURCE_CONTINUE;
+}
+// openwindow>>ADDR,WS,CLASS — та сама відповідність класу, що й у genie::grow_on_open
+static void on_open(const std::string& addr, const std::string& cls) {
+    if (want.empty()) return;
+    std::string c = to_lower(cls);
+    if (c.empty() || (c != want && c.find(want) == std::string::npos && want.find(c) == std::string::npos)) return;
+    std::string wcls = want; want.clear();
+    // реальна (фінальна) геометрія вікна після тайлінгу: заставка пливе до неї, а не стоїть де вгадали
+    bool morphing = false;
+    try {
+        for (auto& cl : json::parse(sysui::hypr_request("j/clients"))) {
+            if (cl.value("address", "") != addr) continue;
+            if (win && cl.value("fullscreen", 0) == 0 && cl["size"][0].get<int>() > 50) {
+                if (t_morph) g_source_remove(t_morph);
+                auto* m = new Morph{cur_x, cur_y, cur_w, cur_h, (int)cl["at"][0] - mon_x, (int)cl["at"][1] - mon_y, (int)cl["size"][0], (int)cl["size"][1], g_get_monotonic_time(), gen};
+                if (t_out) { g_source_remove(t_out); t_out = 0; }
+                stop_bounce();
+                t_morph = g_timeout_add(8, morph_step, m);
+                morphing = true;
+            }
+            break;
+        }
+    } catch (...) {}
+    if (!morphing) g_timeout_add(220, [](gpointer) -> gboolean { hide(); return G_SOURCE_REMOVE; }, nullptr);
+    auto* ac = new std::pair<std::string, std::string>(addr, wcls);
+    g_timeout_add(900, [](gpointer d) -> gboolean {
+        auto* p = (std::pair<std::string, std::string>*)d; geom_save(p->first, p->second); delete p; return G_SOURCE_REMOVE;
+    }, ac);
+}
+}  // namespace lsplash
+
 static void on_recent_click(GtkButton* btn, gpointer user_data) {
     const char* cmd = (const char*)g_object_get_data(G_OBJECT(btn), "exec-cmd");
+    GtkWidget* vbox = gtk_button_get_child(btn);
+    GtkWidget* icon = vbox ? gtk_widget_get_first_child(vbox) : nullptr;
     if (cmd) {
         const char* id = (const char*)g_object_get_data(G_OBJECT(btn), "app-id");
+        if (id && lsplash::enabled()) {
+            std::string ic = find_icon_for_class(id);
+            const char* tt = gtk_widget_get_tooltip_text(GTK_WIDGET(btn));
+            lsplash::show(id, ic, tt ? tt : id, icon);
+            launch_app(cmd);
+            return;   // пружина + заставка замість старого підскоку і genie-росту
+        }
         if (id) genie::grow_expect(id);
         launch_app(cmd);
     }
     // Іконка підстрибує, поки програма запускається (як у macOS)
-    GtkWidget* vbox = gtk_button_get_child(btn);
-    GtkWidget* icon = vbox ? gtk_widget_get_first_child(vbox) : nullptr;
     if (icon) {
         gtk_widget_add_css_class(icon, "bounce");
         g_timeout_add(2300, [](gpointer w) -> gboolean {
@@ -1378,8 +1609,8 @@ window, window.background {
 }
 
 .dock-wrapper {
-    border-radius: 20px;
-    padding: 4px 6px; 
+    border-radius: 22px;
+    padding: 6px 10px; 
     margin-bottom: 8px; 
     border-width: 2px;
     border-style: solid;
@@ -1391,9 +1622,9 @@ window, window.background {
 .dock-item {
     background: transparent;
     border: none;
-    border-radius: 12px;
-    padding: 2px 4px;        
-    margin: 0 2px;
+    border-radius: 14px;
+    padding: 3px 5px;        
+    margin: 0 3px;
     transition: background-color 0.25s cubic-bezier(0.25, 0.1, 0.25, 1),
                 transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -3199,7 +3430,7 @@ static GtkWidget* ap_build(GtkWidget* btn, const std::string& force_cls) {
     } else {
         GtkWidget* r = row(8);
         gtk_box_append(GTK_BOX(r), ap_button("\U000F040A", "Запустити", "accent", [cls](GtkWidget*) {
-            std::string e = find_exec_for_class(cls); if (!e.empty()) launch_app(e); ap_close(); }));
+            std::string e = find_exec_for_class(cls); if (!e.empty()) { lsplash::show(cls, find_icon_for_class(cls), cls, nullptr); launch_app(e); } ap_close(); }));
         gtk_box_append(GTK_BOX(panel), r);
     }
     return panel;
@@ -3451,7 +3682,7 @@ static void activate(GtkApplication* app, gpointer) {
     gtk_box_append(GTK_BOX(outer), dummy);
 
     // запечений блюр під плашкою доку (центрований по горизонталі, притиснутий до низу)
-    gtk_window_set_child(GTK_WINDOW(window), sysui::bb::underlay(window, outer, "dock", 20,
+    gtk_window_set_child(GTK_WINDOW(window), sysui::bb::underlay(window, outer, "dock", 22,
         [plate](std::vector<GtkWidget*>& v) { v.push_back(plate); }, true, true));
     // Вікно доку має СТАЛУ висоту, тож area блюру не отримує "resize" при рості/закритті панелі дій →
     // запечений блюр лишався розміру розкритої панелі. Перемальовуємо його кожен кадр лише поки триває анімація.
@@ -3625,7 +3856,7 @@ void listen_hyprland_ipc_dock() {
                     if (c3 != std::string::npos) {
                         auto* ev = new std::array<std::string, 3>{"0x" + r.substr(0, c1), r.substr(c1 + 1, c2 - c1 - 1), r.substr(c2 + 1, c3 - c2 - 1)};
                         g_idle_add_full(G_PRIORITY_HIGH, [](gpointer d) -> gboolean {
-                            auto* e = (std::array<std::string, 3>*)d; genie::grow_on_open((*e)[0], (*e)[1], (*e)[2]); delete e; return G_SOURCE_REMOVE;
+                            auto* e = (std::array<std::string, 3>*)d; lsplash::on_open((*e)[0], (*e)[2]); genie::grow_on_open((*e)[0], (*e)[1], (*e)[2]); delete e; return G_SOURCE_REMOVE;
                         }, ev, nullptr);
                     }
                 }
@@ -3646,6 +3877,19 @@ void listen_hyprland_ipc_dock() {
     }
 }
 
+static void on_splash_req(GFileMonitor*, GFile* f, GFile*, GFileMonitorEvent ev, gpointer) {
+            if (ev != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT) return;
+            char* c = nullptr; gsize n = 0;
+            if (!g_file_load_contents(f, nullptr, &c, &n, nullptr, nullptr)) return;
+            std::string line(c, n); g_free(c);
+            if (line.empty()) return;
+            while (!line.empty() && line.back() == '\n') line.pop_back();
+            size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+            if (b == std::string::npos) return;
+            std::string cls = line.substr(0, a), ic = line.substr(a + 1, b - a - 1), tt = line.substr(b + 1);
+            if (ic.empty() || !icon_displayable(ic)) ic = find_icon_for_class(cls);
+            lsplash::show(cls, ic, tt, nullptr);
+        }
 int main(int argc, char** argv) {
     // Ігноруємо SIGPIPE щоб не крашитись від дочірніх процесів
     sysui::mem_init();
@@ -3660,6 +3904,14 @@ int main(int argc, char** argv) {
     std::thread cursor_thread(poll_cursor_thread);
     cursor_thread.detach();
 
+    {   // запит заставки від Runner: $XDG_RUNTIME_DIR/mgos-splash-req = «class\ticon\ttitle» (подієво, без опитування)
+        const char* xr = getenv("XDG_RUNTIME_DIR");
+        std::string rp = std::string(xr ? xr : "/tmp") + "/mgos-splash-req";
+        std::ofstream(rp, std::ios::app).close();
+        GFile* gf = g_file_new_for_path(rp.c_str());
+        GFileMonitor* mon = g_file_monitor_file(gf, G_FILE_MONITOR_NONE, nullptr, nullptr);
+        if (mon) g_signal_connect(mon, "changed", G_CALLBACK(on_splash_req), nullptr);
+    }
     GtkApplication* app = gtk_application_new("com.megumin.dock", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(activate), nullptr);
     int status = g_application_run(G_APPLICATION(app), argc, argv);

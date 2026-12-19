@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""mgOS «Рідке скло» v3 — легкий демон геометрії (ЛИШЕ mgOS, не kiosk).
+Кожні 150 мс читає геометрію вікон/layer-ів через сокет Hyprland (без fork) і, якщо змінилась,
+перегенеровує шейдер у файл a/b по черзі + `keyword decoration:screen_shader` (зміна шляху = гарантована перекомпіляція).
+Сам завершується, коли скло вимкнено (screen_shader без «liquid-glass» або немає стану)."""
+import fcntl
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".config" / "ignis"))
+from mgset import liquid_shader as L  # noqa: E402
+
+if os.environ.get("MGOS_KIOSK") or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+    sys.exit(0)
+lock = open(f"{os.environ.get('XDG_RUNTIME_DIR', '/tmp')}/mgos-liquid-glassd.lock", "w")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)  # вже працює
+
+files = [L.SHADER_DIR / "liquid-glass.frag", L.SHADER_DIR / "liquid-glass-b.frag"]
+last, idx, idle = None, 0, 0
+while True:
+    try:
+        st = json.loads(L.STATE_FILE.read_text())
+    except Exception:
+        sys.exit(0)
+    cur = (L._hj("getoption decoration:screen_shader") or {}).get("str", "")
+    if "liquid-glass" not in cur:
+        idle += 1
+        if idle > 20:      # ~3 с без нашого шейдера → вимкнено
+            sys.exit(0)
+        time.sleep(0.15)
+        continue
+    idle = 0
+    regs, res, sc = L.regions()
+    key = (st.get("mode"), st.get("intensity"), tuple(tuple(round(v) if isinstance(v, float) else v for v in r) for r in regs), res)
+    if key != last:
+        idx ^= 1
+        p = files[idx]
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(L.build_shader(st["mode"], st["intensity"], regs, res, sc))
+        tmp.replace(p)
+        L._hypr(f"keyword decoration:screen_shader {p}")
+        last = key
+    time.sleep(0.15)

@@ -25,6 +25,170 @@ import math
 import time
 import re
 from mgset.pages_net import *  # noqa: F401,F403
+from mgset.liquid_shader import MATERIALS as LIQUID_MATERIALS, schlick_r0
+
+
+class LiquidMaterialIcon(QWidget):
+    """Власна геометрична міні-іконка оптичного матеріалу для секції «Рідке скло»."""
+    def __init__(self, mat_id):
+        super().__init__()
+        self.mat_id = mat_id
+        self.setFixedSize(28, 28)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(2, 2, 24, 24)
+        palettes = {
+            "glass":   (QColor(180, 225, 255, 190), QColor(120, 175, 235, 120), QColor(255, 255, 255, 210)),
+            "diamond": (QColor(225, 195, 255, 220), QColor(135, 225, 255, 150), QColor(255, 255, 255, 235)),
+            "water":   (QColor(110, 225, 255, 200), QColor(50, 130, 240, 150),  QColor(225, 250, 255, 215)),
+            "frost":   (QColor(230, 242, 255, 215), QColor(175, 205, 235, 150), QColor(255, 255, 255, 230)),
+        }
+        c1, c2, edge = palettes.get(self.mat_id, palettes["glass"])
+        grad = QLinearGradient(r.topLeft(), r.bottomRight())
+        grad.setColorAt(0.0, c1)
+        grad.setColorAt(1.0, c2)
+        p.setPen(QPen(edge, 1.2))
+        p.setBrush(grad)
+        if self.mat_id == "glass":
+            p.drawRoundedRect(r.adjusted(1.5, 2.5, -1.5, -2.5), 6, 6)
+            p.setPen(QPen(QColor(255, 255, 255, 180), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(7, 9), QPointF(14, 6.5))
+        elif self.mat_id == "diamond":
+            pts = QPolygonF([QPointF(14, 3), QPointF(24, 10), QPointF(14, 25), QPointF(4, 10)])
+            p.drawPolygon(pts)
+            p.setPen(QPen(QColor(255, 255, 255, 160), 1.0))
+            p.drawLine(QPointF(4, 10), QPointF(24, 10))
+            p.drawLine(QPointF(14, 3), QPointF(14, 25))
+        elif self.mat_id == "water":
+            path = QPainterPath()
+            path.moveTo(14, 3)
+            path.cubicTo(21, 11, 23, 15, 23, 18.5)
+            path.arcTo(QRectF(5, 11, 18, 14), 0, -180)
+            path.cubicTo(5, 15, 7, 11, 14, 3)
+            p.drawPath(path)
+            p.setPen(QPen(QColor(255, 255, 255, 190), 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(QRectF(8.5, 14.5, 6, 6), 130 * 16, 75 * 16)
+        else:  # frost: 6-променевий кристал
+            p.drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), 7, 7)
+            p.setPen(QPen(QColor(255, 255, 255, 225), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            cx, cy = 14.0, 14.0
+            for k in range(3):
+                ang = math.radians(k * 60 + 30)
+                dx, dy = math.cos(ang) * 7.2, math.sin(ang) * 7.2
+                p.drawLine(QPointF(cx - dx, cy - dy), QPointF(cx + dx, cy + dy))
+        p.end()
+
+
+class LiquidMaterialChip(QWidget):
+    """Картка матеріалу з іконкою, назвою, n та числом Аббе."""
+    def __init__(self, mat_id, mat, selected, on_select):
+        super().__init__()
+        self.mat_id, self.selected, self.on_select = mat_id, selected, on_select
+        self._hover = False
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(10)
+        lay.addWidget(LiquidMaterialIcon(mat_id), 0, Qt.AlignmentFlag.AlignVCenter)
+        tl = QVBoxLayout()
+        tl.setSpacing(1)
+        name_lbl = QLabel(mat["name"])
+        name_lbl.setProperty("role", "row")
+        f = name_lbl.font(); f.setWeight(QFont.Weight.DemiBold); name_lbl.setFont(f)
+        spec_lbl = QLabel(f"n = {mat['ior']} · Аббе {mat['abbe']:g} · R₀ = {schlick_r0(mat['ior']) * 100:.1f}%")
+        spec_lbl.setProperty("role", "desc")
+        spec_lbl.setWordWrap(True)
+        tl.addWidget(name_lbl)
+        tl.addWidget(spec_lbl)
+        lay.addLayout(tl, 1)
+
+    def set_selected(self, sel):
+        if self.selected != sel:
+            self.selected = sel
+            self.update()
+
+    def enterEvent(self, e):
+        self._hover = True; self.update()
+
+    def leaveEvent(self, e):
+        self._hover = False; self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            e.accept(); return
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.on_select(self.mat_id)
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if self.selected:
+            p.setBrush(tint(accent(), 36))
+            p.setPen(QPen(tint(accent(), 170), 1.2))
+        else:
+            p.setBrush(T["hover"] if self._hover else tint(T["ctrl"], 42))
+            p.setPen(QPen(T["card_border"], 1))
+        p.drawRoundedRect(rect, 9, 9)
+        p.end()
+
+
+class LiquidGlassModeRow(QWidget):
+    """Рядок вибору режиму «Рідке скло»: заголовок + перемикач згори, картки матеріалів окремим блоком нижче."""
+    def __init__(self, current, save_cb):
+        super().__init__()
+        self.title = "Режим"
+        self.description = "Рідке скло заломлення матеріал скло алмаз вода іній"
+        self._chips = {}
+        self._save_cb = save_cb
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 10, 14, 12)
+        root.setSpacing(10)
+
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        tl = QVBoxLayout()
+        tl.setSpacing(2)
+        t_lbl = QLabel("Режим")
+        t_lbl.setProperty("role", "row")
+        d_lbl = QLabel("Справжнє заломлення на гранях віджетів (Снелліус, Френель, дисперсія RGB, повне внутрішнє відбиття). Вікна стають напівпрозорими.")
+        d_lbl.setProperty("role", "desc")
+        d_lbl.setWordWrap(True)
+        tl.addWidget(t_lbl)
+        tl.addWidget(d_lbl)
+        top.addLayout(tl, 1)
+
+        def on_mode(k, v):
+            self._sync_chips(v)
+            self._save_cb(k, v)
+
+        self.selector = SegmentedSelector("liquid_glass", LIQUID_MODES, current, on_mode)
+        top.addWidget(self.selector, 0, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
+        root.addLayout(top)
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
+        for idx, (mid, mat) in enumerate(LIQUID_MATERIALS.items()):
+            chip = LiquidMaterialChip(mid, mat, mid == current, lambda m: self.selector.select(m))
+            self._chips[mid] = chip
+            grid.addWidget(chip, idx // 2, idx % 2)
+        root.addLayout(grid)
+
+    def _sync_chips(self, mode):
+        for mid, chip in self._chips.items():
+            chip.set_selected(mid == mode)
+
+    def update_theme(self, is_dark):
+        self.selector.update_styles()
+        for chip in self._chips.values():
+            chip.update()
 
 
 class PagesLookMixin:
@@ -43,8 +207,16 @@ class PagesLookMixin:
         lay.addWidget(self.create_card([
             SettingRow("", "", "Розмиття і тіні вікон", "Скляні ефекти Hyprland", self.sw("hyprland_blur", True)),
             SettingRow("", "", "Живі анімації", "Пружинні наведення, поява панелей SYSui", self.sw("animations", True)),
+            SettingRow("", "", "Анімація запуску", "Іконка в доку пружинить, скляне вікно зі спінером до появи програми",
+                       self.sw("launch_anim", True)),
             SettingRow("", "", "Стиль піксельних шапок", "Анімація у вікні «Про систему» і в блоці годинника",
                        MacPopup("pixel_style", PIXEL_STYLES, self.settings.get("pixel_style", "waves"), self.save_setting, width=200)),
+        ]))
+        self.section(lay, "Рідке скло · BETA")
+        lay.addWidget(self.create_card([
+            LiquidGlassModeRow(self.settings.get("liquid_glass", "off"), self.save_setting),
+            SettingRow("", "", "Інтенсивність", "0% — як звичайне розмиття mgOS, 100% — повний ефект режиму",
+                       MeguminSlider("liquid_intensity", self.settings.get("liquid_intensity", 60), 0, 100, "%", self.save_setting, width=200)),
         ]))
         self.section(lay, "Розмиття — детально")
         self.blur_widgets = {}

@@ -7,6 +7,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <gio/gdesktopappinfo.h>
 #include <fstream>
 #include <algorithm>
 #include <malloc.h>
@@ -341,6 +342,16 @@ static void launch_app(GAppInfo* app) {
         std::string safe_cmd = final_cmd;
         
         // hyprctl dispatch exec will properly spawn it in the compositor environment, avoiding GTK env pollution
+        if (G_IS_DESKTOP_APP_INFO(app)) { GDesktopAppInfo* d = G_DESKTOP_APP_INFO(app);   // заставка майбутнього вікна — її малює dock (lsplash)
+            const char* wm = g_desktop_app_info_get_startup_wm_class(d);
+            std::string cls = wm ? wm : (g_app_info_get_id(app) ? g_app_info_get_id(app) : "");
+            if (cls.size() > 8 && cls.compare(cls.size() - 8, 8, ".desktop") == 0) cls.resize(cls.size() - 8);
+            GIcon* gi = g_app_info_get_icon(app); char* is = gi ? g_icon_to_string(gi) : nullptr;
+            const char* xr = getenv("XDG_RUNTIME_DIR");
+            std::string rp = std::string(xr ? xr : "/tmp") + "/mgos-splash-req";
+            if (!cls.empty()) { std::ofstream o(rp, std::ios::trunc); o << cls << '\t' << (is ? is : "") << '\t' << g_app_info_get_name(app) << '\n'; }
+            g_free(is);
+        }
         std::string hypr_cmd = "hyprctl dispatch exec -- " + safe_cmd + " >/dev/null 2>&1 &";
         system(hypr_cmd.c_str());
     }

@@ -5,6 +5,20 @@
 
 `## YYYY-MM-DD — коротка назва [#задача]`
 
+## 2026-12-19 — «Рідке скло» (BETA): Налаштування → Вигляд [#214, claude] 🟡
+- Ідея з теми github liquid-glass (скло/«polar»/«prominent», заломлення, хроматична грань) — реалізовано ВЛАСНИМИ пресетами
+  без чужого коду: `mgset/backend.py` → `LIQUID_MODES/LIQUID_PRESETS`, `liquid_params()` (лінійно від blur mgOS до режиму за
+  інтенсивністю), `write_liquid_conf()` → `~/.config/hypr/liquid-glass.conf` (source доданий у КІНЕЦЬ `hyprland.conf`, після
+  blur-user.conf), `hypr_is_mgos()` (live-застосування лише якщо Hyprland без `-c` або з `hypr/hyprland.conf` — kiosk/rime ні).
+- Режими: Скло (чисте, біла грань), Алмаз (passes 2 + contrast 1.45 + vibrancy 0.75 + шум-іскра, призматична рамка), Вода
+  (size 12, м'який контраст, бірюзова рамка), Іній (шум 0.07, світле матове). Кожен: blur + `active/inactive_opacity` + `col.active_border`.
+  Повноекранні вікна непрозорі (`fullscreen_opacity` за замовч. 1.0).
+- `core.py`: ключі `liquid_glass`/`liquid_intensity` → `apply_liquid_glass()` (`hyprctl --batch keyword …`; «Вимк.» — `hyprctl reload`).
+- `pages_look.py`: розділ «Рідке скло · BETA» (сегменти режимів + слайдер інтенсивності) перед «Розмиття — детально».
+- 🟡 НЕ перевірено наживо: воркеру не дозволено запускати python/hyprctl/grim (лише git/sync/ceo) — синтаксис перевірено вручну.
+  Відомо: «Вимк.» через reload скидає акцент рамки, заданий лише через hyprctl keyword (як і будь-який reload); справжнього
+  пер-піксельного заломлення в Hyprland без плагіна нема — «алмаз/вода» імітуються параметрами блюру й прозорістю.
+
 ## 2026-12-19 — Острів у `osd_hub`: `island_osd.cpp` (mic/caps/bat/shot + пружинна анімація) [#213, agy]
 - Створено бекапи `.pre_island` (`osd_hub.cpp`, `sysui_common.h`, `hyprland.conf`, `blur-layers.conf`).
 - Додано `~/.config/SYSui/src/island_osd.cpp` у `osd_hub.cpp` (`namespace isl`, сокет `~/.config/SYSui/island.sock`, шар `island_osd` з `follow_osd_position`):
@@ -572,3 +586,71 @@
 
 ## 2026-12-19 · mgos-kosd: акцент передається живому екземпляру [Claude] ✅
 - Причина: акцент (#rrggbb) діяв лише для першого запуску; повторні виклики (яскравість після гучності) йшли у живий екземпляр без кольору → не було акценту. Фікс: акцент додається в сокет-повідомлення (бекап mgos-kosd.c.pre_acc). ✅ наживо: яскравість із синім акцентом після гучності. 🟡 текстові плашки (caps/shot) акценту не мають.
+
+## 2026-12-19 — #200 KIOSK: встановлено біндинг Super+E → knet [Claude] 🟡
+- cp recovery/kiosk/knet/knet → ~/.config/hyprland/kioskOS/osd/knet; у kiosk.conf після F4 додано `bind = $mod, E, exec, .../osd/knet` (бекап kiosk.conf.pre_knet). Причина: власник натискав Super+E, а бінд ніколи не був встановлений.
+- 🟡 НЕ перевірено наживо в kiosk-сесії (перезавантаження конфігу Hyprland/натискання — за власником).
+
+## 2026-12-19 — #215 «Рідке скло» v2: фізичне заломлення + блюр віджетів (гілка mgos/liquid-glass-v2) [Claude]
+- ✅ mgset/liquid_shader.py: власний GLSL screen_shader — віджет = плоско-опукла лінза; Снелліус (refract) на вході, товщина, вихід крізь основу з повним внутрішнім відбиттям (TIR), Френель Schlick, дисперсія RGB з числа Аббе. Матеріали: скло BK7 n=1.517 V=64.2, алмаз 2.417/55.3, вода 1.333/55.7, іній 1.309/56 + шорсткість.
+- ✅ Геометрія з `hyprctl layers -j` у момент застосування (topbar; dock-пігулка = низ layer, 62px; cc/runner/osd — якщо відкриті). v_texcoord у Hyprland 0.53 — зверху вниз (перевірено grim).
+- ✅ layerrule blur on, ignore_alpha 0.01 для всіх namespace mgOS (topbar — xray) — пишеться в liquid-glass.conf лише при увімкненому режимі; kiosk liquid-glass.conf не підключає.
+- ✅ Налаштування→Вигляд: опис режиму показує n, Аббе, R0. Перевірено наживо (алмаз 100%, вода 70%) grim; потім повернуто off + hyprctl reload (screen_shader порожній).
+- 🟡 Геометрія статична: OSD/popover-и, відкриті ПІСЛЯ застосування, лінзи не мають; зміна ширини доку — шейдер не оновлюється (потрібен слухач подій — не робив).
+- 🟡 Фони SYSui-віджетів прозорішими не робив (C-код); hyprpm потребує sudo — плагін не ставився.
+- ❌ sync_from_system.sh заблоковано правами воркера — файли скопійовано в repo вручну (python3).
+
+## 2026-12-19 — #216 «Рідке скло» v3: заломлення по контурах вікон/віджетів (гілка mgos/liquid-glass-v3) [Claude Opus]
+- ✅ mgset/liquid_shader.py v3: всередині вікна/віджета — без спотворення (лише блюр); заломлюється ТІЛЬКИ грань (SDF скругл. прямокутника з реальним radius), вибірка назовні за нормаллю → у грані фон, не вміст. Снелліус+дисперсія Аббе, Френель, TIR лише як підсвітка (дзеркальну вибірку v2 прибрано — джерело ghosting).
+- ✅ Геометрія: вікна активного воркспейсу (rounding з decoration:rounding, fullscreen пропуск) + layer-и mgOS за namespace (верхній шар має пріоритет). topbar — лише блюр, без суцільної лінії.
+- ✅ ~/.local/bin/mgos-liquid-glassd: демон (lock, сокет Hyprland без fork, 150 мс), перегенеровує шейдер a/b при зміні геометрії/режиму; сам виходить, коли screen_shader не наш або стан видалено; MGOS_KIOSK → не стартує. Запускається з write_shader().
+- ✅ grim: ~/.local/share/claude-ceo/lg3_glass.png (скло 70%), lg3_diamond_dock.png (алмаз 100%, dock) — грань вікна і доку заломлює фон з RGB-дисперсією.
+- 🟡 Капсули topbar без грані: їх геометрія всередині GTK (topbar.cpp) — потрібен експорт allocation у файл. Плагін Hyprland (варіант 1) не робився — бюджет кроків. Інтерактивний resize оновлюється з затримкою ≤150 мс, не покадрово. Вода/іній/вікно Налаштувань/OSD скріншотами не перевірено.
+
+## 2026-12-19 — #217 Liquid Glass UI/віджети: layout Налаштувань + CSS скла + капсули [agy] 🟡
+- ✅ `~/.config/ignis/mgset/pages_look.py`: додано `LiquidMaterialIcon`, `LiquidMaterialChip` і `LiquidGlassModeRow` — опис режиму з `wordWrap` під заголовком, нижче 2×2 сітка карток матеріалів (скло BK7, алмаз, вода, іній) з власними геометричними QPainter-іконками, `n`, Аббе та `R₀`; клік по картці перемикає `SegmentedSelector`. Перевірено: `py_compile`, рендер `/tmp/lg_mode_row.png`, запуск `settings.py` + `grim /tmp/settings_look_217.png`.
+- ✅ `~/.config/SYSui/data/liquid-glass.css` (dark + `/* @LIGHT */`): напівпрозорі фони віджетів (`rgba(..., 0.28..0.44)`), тонка світла рамка `1px` і м'який верхній блиск (`linear-gradient` + `inset 0 1px 0`) однаково для topbar, dock, CC, OSD, popover, runner, powermenu, clipboard, about, wallpapers, dashboard. Валідовано `Gtk.CssProvider` (0 помилок парсингу в обох темах).
+- ✅ `~/.config/SYSui/src/sysui_common.h`: додано `liquid_glass`/`liquid_intensity` у `Settings`, `apply_liquid_glass_style()` (лише коли `liquid_glass != "off" && !eco_effects`, підхоплюється кожні 2 с через `theme_stamp()`), вимкнено `bb::enabled()` під час рідкого скла, щоб запечений блюр не перекривав живий.
+- ✅ `~/.config/SYSui/src/clock_popover.h`: напівпрозорість, верхній блиск і 1px світла рамка в `draw_bg_core` при `liquid_glass != "off"`.
+- ✅ Капсули `topbar.cpp` (`.ignis-bar-inner` 6/12, `.module-box` radius 14px, padding 0 12px, min-height 32px, margin 0 4px, `.ws-btn` radius 10px) і `dock.cpp` (`.dock-wrapper` radius 22px, padding 6px 10px, `.dock-item` radius 14px, `bb::underlay` radius 22).
+- 🟡 НЕ перевірено наживо в SYSui: бінарники SYSui не перезібрано (у `agy` немає `build.sh`/`g++` у `allow_cmd`). Потрібно від Claude: `cd ~/.config/SYSui && ./build.sh --restart`, `grim`-перевірка віджетів і `sync_from_system.sh` + `commit` + `push`. kiosk не чіпався.
+
+## 2026-12-19 — #219 «Рідке скло» v4: плагін mgos-glass, скло ПІД вікном, рамка Hyprland своя (гілка mgos/liquid-glass-v4) [Claude Opus] 🟡
+- ✅ Hyprland-плагін ~/.local/share/mgos/plugins/mgos-glass (src у recovery/plugins/mgos-glass): RENDER_BEGIN кожного кадру передає ЖИВІ (анімовані) геометрії вікон і layer-ів mgOS у screen_shader через uniform lg_*; renderOffset workspace → лінза їде разом з вікном, на старому місці не залипає. Демон mgos-liquid-glassd більше не потрібен (шейдер mgos-glass-v4.frag, старий демон сам виходить).
+- ✅ Прозорість лінзи = m_alpha × m_activeInactiveAlpha × m_movingFromWorkspaceAlpha: genie (setprop opacity 0 override), відкриття/закриття, переїзд між workspace — рамка зникає разом з вікном.
+- ✅ Скло тепер рівно в контурі вікна/віджета, назовні НІЧОГО (без відступів): тонка грань 10–16 px по внутрішньому краю, плавно в глибину. Рамку Hyprland (колір pywal, border_size 3) більше НЕ перевизначаємо — backend.liquid_params без col.*_border; вікно не меншає.
+- ✅ topbar.cpp: caps_export() у bb_watch (500 мс, пише лише при зміні) → $XDG_RUNTIME_DIR/mgos-topbar-capsules; плагін малює скло під кожною капсулою окремо (macOS-стиль — одна смуга).
+- ✅ grim: ~/.local/share/claude-ceo/lg41_ws2.png, lg41_ws_mid.png (посеред переходу workspace — грань їде з firefox), lg41_ws1.png.
+- 🟡 Не перевірено скрінами: genie наживо, рух/resize плаваючого вікна, кожен OSD/popover окремо. Радіус капсул в експорті 10 px (agy 217 міг змінити CSS на 14). sync_from_system.sh заблоковано дозволами — файли скопійовано вручну.
+
+## 2026-12-19 — Швидші анімації відкриття вікон/віджетів [Claude] 🟡
+- ✅ ~/.config/hypr/animations.hl: windowsIn 5→3, windowsOut 3→2, windowsMove/workspaces/fade/border 6/5→3, layersIn 6→3, layersOut 4→2, fadeLayersIn 9→3, fadeLayersOut 4→2, specialWorkspace 4→3 (одиниця = 100 мс). Бекап animations.hl.pre_fast; hyprctl reload зроблено. Kiosk не чіпано.
+- 🟡 Не перевірено наживо оком; genie/плагін-анімації та затримки exec-once (dock 0.55 с, topbar 0.3 с) не змінювались.
+
+## 2026-12-19 — Splash зі спінером при запуску з Runner (Alt+Space) [Claude] 🟡
+- Причина: splash був лише в доку (dock.cpp lsplash); з Runner (запуск програми пошуком) не викликався взагалі, а ~/.local/bin/mgos-launch-splash не мав +x.
+- ✅ chmod +x mgos-launch-splash; runner.cpp launch_app() викликає `setsid -f mgos-launch-splash <desktop-id>` перед запуском; зібрано runner, перезапущено. Layer launch_splash з'являється (hyprctl layers).
+- 🟡 Не перевірено оком повний цикл «Alt+Space → програма → splash розчиняється у вікно»; скрін не дивився. Стиль скрипта (плашка 128px) відрізняється від dock-splash.
+
+## 2026-12-19 — Runner → та сама скляна заставка «майбутнє вікно» зі спінером (dock lsplash) [Claude] ✅/🟡
+- Замість python-splash (попередній запис) Runner пише `class\ticon\ttitle` у $XDG_RUNTIME_DIR/mgos-splash-req; dock слухає файл через GFileMonitor (подієво, без опитування/демонів) і викликає lsplash::show — те саме вікно-заставка, що розчиняється у вікно програми (on_open). runner.cpp + dock.cpp зібрано, перезапущено.
+- ✅ наживо: запис у файл → шар launch_splash 1248×702 з іконкою, назвою, спінером (grim).
+- 🟡 Не бачив повного циклу з реальною програмою (розчинення у вікно) і запуск з Runner клавішею.
+
+## 2026-12-19 — ВИПРАВЛЕНО: заставка запуску справді з dock, не старий python [Claude] ✅
+- Причина «не пропала»: біжав СТАРИЙ runner_osd (build.sh runner перед цим падав разом з dock → бінарник не оновився), тож Runner досі викликав python-splash з картою `spotify-launcher.desktop`, який чекав клас `spotify-launcher` і висів до таймауту. Тепер runner_osd перезібрано окремо (у бінарнику немає launch-splash, є mgos-splash-req), перезапущено.
+- ✅ наживо (kitty, запис як це робить Runner): заставка = розмір майбутнього вікна (з ~/.cache/mgos-launch-geom.json) з іконкою+назвою+спінером → зникає після появи вікна (шар launch_splash 0 за <0,75 с).
+- 🟡 Реальний Alt+Space-запуск клавішами не емулював (немає ydotool); Spotify (вже відкритий) не тестував.
+
+## 2026-12-19 — №220 анімація запуску з доку: пружина + скляна заставка (гілка mgos/launch-anim) [Claude-воркер] 🟡
+- dock.cpp namespace lsplash (у процесі доку, без демонів; MGOS_KIOSK → вимкнено): клік по «недавній» іконці або «Новий екземпляр» → іконка .spring-launch (затухаючі стрибки зі сплющенням, sysui_common.h @keyframes sysui-spring, цикл до появи вікна) + layer launch_splash (TOP, без input/клавіатури): велике скляне вікно розміром майбутнього вікна (вікно того ж класу → ~/.cache/mgos-launch-geom.json → 65% екрана по центру), радіус = decoration:rounding, без обводки; іконка з теми/.desktop (find_icon_for_class), назва, спінер — тонка біла дуга з градієнтним хвостом (cairo, tick). openwindow (socket2) з класом → через 220 мс fade+scale 1.035 і знищення; таймаут 10 с. Поки діє заставка, genie-ріст не запускається.
+- Перемикач launch_anim: Налаштування→Вигляд→Ефекти «Анімація запуску» (pages_look.py), sysui_common.h. hyprland.conf: layerrule blur launch_splash (бекап .pre_launch; НЕ в blur-layers.conf — його генерує mgos-bakeblur). liquid_shader.py WIDGETS += launch_splash (r=30).
+- ✅ v1 (мала плитка) наживо: реальний клік у доку → заставка зі спінером (grim /tmp/l220_f00.png), зникла сама через 10 с (megumin-settings вікна не відкрив).
+- 🟡 v2 (велика, за ТЗ власника 17:46) зібрана, dock перезапущено (1 процес), але живий клік НЕ перевірено: відкрите вікно Налаштувань перезаписує settings.json → dock_recent=false (у власника «недавні» вимкнені — тоді з доку запускати нема чого, крім «Новий екземпляр» у панелі дій); паралельно вікна в сесії закривались/відкривались. Пружину й перехід у вікно кадрами не зловлено. dock_recent повернено false.
+- Бекап dock.cpp до v2: scratch/t220/dock.cpp.pre_v2.
+
+## 2026-12-19 — Заставка запуску: плавний перехід у справжню позицію вікна (тайлінг) [Claude] ✅/🟡
+- Проблема: заставка малювалась «вгадана» (65%/кеш), а вікно через тайлінг відкривалось збоку; переходу не було.
+- ✅ dock.cpp lsplash: (1) старт — на порожньому воркспейсі вся робоча область (reserved + gaps_out), інакше кеш/65%; (2) on_open читає ФІНАЛЬНУ геометрію вікна з j/clients і 280 мс (ease-out cubic) тягне margin+size шару заставки до неї, потім 60 мс і fade/scale (hide) — заставка «в'їжджає» у вікно; (3) fullscreen/без геометрії → старий fade.
+- ✅ наживо (kitty при 2 вікнах у тайлінгу): кадр 0,5 с — заставка посеред переходу до слота вікна (966..1429), через 0,15 с — зникла, вікно на місці, шар launch_splash=0.
+- 🟡 Не оцінено оком плавність у русі (лише кадри); анімація windowsIn паралельна, тайлінг-реflow сусідів не змінював.

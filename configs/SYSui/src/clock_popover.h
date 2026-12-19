@@ -1520,12 +1520,24 @@ static void draw_bg_core(cairo_t* cr, int w, int h) {
     sysui::bb::paint(cr, std::max(0.0, g_cx - w / 2.0), morph_y(h), w, h, r);
     path(0);
     const bool lt = LT();
-    cairo_set_source_rgba(cr, lerp(g_fbg[0], lt ? 0.985 : 0.078), lerp(g_fbg[1], lt ? 0.985 : 0.078), lerp(g_fbg[2], lt ? 0.992 : 0.094), lerp(g_fbg[3], lt ? 0.90 : 0.965));
+    const bool lg = sysui::settings().liquid_glass != "off" && !sysui::settings().eco_effects;
+    cairo_set_source_rgba(cr, lerp(g_fbg[0], lt ? 0.985 : 0.078), lerp(g_fbg[1], lt ? 0.985 : 0.078), lerp(g_fbg[2], lt ? 0.992 : 0.094),
+                          lerp(g_fbg[3], lg ? (lt ? 0.44 : 0.34) : (lt ? 0.90 : 0.965)));
     cairo_fill_preserve(cr);
     cairo_clip(cr);
+    if (lg) {   // м'який скляний блиск зверху
+        cairo_pattern_t* pat = cairo_pattern_create_linear(0, 0, 0, std::min(h, 96));
+        cairo_pattern_add_color_stop_rgba(pat, 0.0, 1, 1, 1, lt ? 0.45 : 0.16);
+        cairo_pattern_add_color_stop_rgba(pat, 0.45, 1, 1, 1, lt ? 0.12 : 0.03);
+        cairo_pattern_add_color_stop_rgba(pat, 1.0, 1, 1, 1, 0.0);
+        cairo_set_source(cr, pat);
+        cairo_rectangle(cr, 0, 0, w, std::min(h, 96));
+        cairo_fill(cr);
+        cairo_pattern_destroy(pat);
+    }
     if (lt) {   // світла тема: шапка — темний банер (хвиля й світлий текст читаються), нижче — світла картка
         cairo_rectangle(cr, 0, 0, w, std::min(h, 108));
-        cairo_set_source_rgba(cr, 0.047, 0.047, 0.063, 0.98 * v);
+        cairo_set_source_rgba(cr, 0.047, 0.047, 0.063, (lg ? 0.62 : 0.98) * v);
         cairo_fill(cr);
     }
     // хвилі шапки «проявляються» разом із розростанням
@@ -1566,7 +1578,8 @@ static void draw_bg_core(cairo_t* cr, int w, int h) {
     cairo_restore(cr);
     path(0.5);
     cairo_set_line_width(cr, 1);
-    cairo_set_source_rgba(cr, lerp(g_fbd[0], lt ? 0 : 1), lerp(g_fbd[1], lt ? 0 : 1), lerp(g_fbd[2], lt ? 0 : 1), lerp(g_fbd[3], lt ? 0.12 : 0.09));
+    if (lg) cairo_set_source_rgba(cr, 1, 1, 1, lerp(g_fbd[3], lt ? 0.62 : 0.24));
+    else cairo_set_source_rgba(cr, lerp(g_fbd[0], lt ? 0 : 1), lerp(g_fbd[1], lt ? 0 : 1), lerp(g_fbd[2], lt ? 0 : 1), lerp(g_fbd[3], lt ? 0.12 : 0.09));
     cairo_stroke(cr);
 }
 

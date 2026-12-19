@@ -266,6 +266,7 @@ struct Settings {
     std::string dock_stash_layout = "grid"; // сховище доку: "grid" — плитки прилипають до сітки, "free" — вільно
     std::string tp_swipe_down = "minimize"; // 3 пальці вниз: minimize (вікно в док, dock_genie.h) | runner | off
     bool genie_anim = true;               // джин (зжаття вікна); false — плавне зменшення в іконку
+    bool launch_anim = true;             // запуск з доку: пружинна іконка + скляний splash зі спінером (dock.cpp, #220)
     bool genie_grow = true;              // запуск з доку: вікно «виростає» з іконки (зворотна здача, dock_genie.h)
     bool genie_squash = true;           // «здача» вікна в іконку: знімок стискається, іконка пружно вдавлюється (dock_genie.h)
     int  genie_speed = 100;               // швидкість анімації вікно→іконка, % (50…200)
@@ -297,6 +298,8 @@ struct Settings {
     bool baked_blur = true;               // «запечений» блюр: віджети самі малюють заздалегідь розмиті шпалери (замість layerrule blur)
     bool eco_effects = false;             // «Економ ефекти» (CC / Super+Shift+F1): без блюру, тіней і заокруглень
     bool osd_beta = false;                // «Нове OSD (Beta)»: гучність/яскравість/підсвітка клавіатури — плашка mgos-kosd поверх topbar
+    std::string liquid_glass = "off";     // «Рідке скло»: off|glass|diamond|water|frost
+    int  liquid_intensity = 60;           // 0..100
 };
 
 inline const Settings& settings() {
@@ -324,12 +327,13 @@ inline const Settings& settings() {
             gb("dock_magnify", n.dock_magnify); gi("dock_magnify_pct", n.dock_magnify_pct, 110, 220);
             gi("cc_opacity", n.cc_opacity, 20, 100);
             gb("dock_files", n.dock_files); gs("dock_files_source", n.dock_files_source);
-            gi("dock_files_count", n.dock_files_count, 1, 8); gi("dock_files_days", n.dock_files_days, 1, 30); gb("dock_reserve", n.dock_reserve); gb("dock_minimize_drag", n.dock_minimize_drag); gs("dock_stash_layout", n.dock_stash_layout); gb("dock_stash_zram", n.dock_stash_zram); gs("tp_swipe_down", n.tp_swipe_down); gi("tp_min_dist", n.tp_min_dist, 120, 800); gs("tp_swipe_up", n.tp_swipe_up); gb("dock_stash_cards", n.dock_stash_cards); gb("genie_squash", n.genie_squash); gb("genie_grow", n.genie_grow); gb("genie_anim", n.genie_anim); gi("genie_speed", n.genie_speed, 50, 200);
+            gi("dock_files_count", n.dock_files_count, 1, 8); gi("dock_files_days", n.dock_files_days, 1, 30); gb("dock_reserve", n.dock_reserve); gb("dock_minimize_drag", n.dock_minimize_drag); gs("dock_stash_layout", n.dock_stash_layout); gb("dock_stash_zram", n.dock_stash_zram); gs("tp_swipe_down", n.tp_swipe_down); gi("tp_min_dist", n.tp_min_dist, 120, 800); gs("tp_swipe_up", n.tp_swipe_up); gb("dock_stash_cards", n.dock_stash_cards); gb("genie_squash", n.genie_squash); gb("genie_grow", n.genie_grow); gb("launch_anim", n.launch_anim); gb("genie_anim", n.genie_anim); gi("genie_speed", n.genie_speed, 50, 200);
             gb("dock_recent", n.dock_recent); gb("dock_fx3d", n.dock_fx3d); gb("dock_sysmon", n.dock_sysmon); gi("dock_recent_count", n.dock_recent_count, 1, 15);
             gb("watchdog", n.watchdog); gb("sys_popups", n.sys_popups); gs("osd_position", n.osd_position); gs("notify_position", n.notify_position);
             gb("topbar_power", n.topbar_power); gs("panel_font", n.panel_font); gs("pixel_style", n.pixel_style);
             gb("eco_fs_blur", n.eco_fs_blur); gb("hyprland_blur", n.hyprland_blur); gb("eco_effects", n.eco_effects); gb("video_optimization", n.video_optimization);
             gb("topbar_swipe_show", n.topbar_swipe_show); gb("wp_pause_covered", n.wp_pause_covered); gb("baked_blur", n.baked_blur); gb("osd_beta", n.osd_beta);
+            gs("liquid_glass", n.liquid_glass); gi("liquid_intensity", n.liquid_intensity, 0, 100);
         }
     } catch (...) {}
     // «Економ ефекти»: блюру немає — напівпрозорі панелі без нього виглядають брудно, тож тимчасово
@@ -599,7 +603,7 @@ inline void set_monitor(GdkMonitor* m) {
 }
 inline bool enabled() {
     const auto& st = settings();
-    return st.baked_blur && st.hyprland_blur && !st.eco_effects;
+    return st.baked_blur && st.hyprland_blur && !st.eco_effects && st.liquid_glass == "off";
 }
 // Лишаємо в пам'яті не більше ~10 с після останнього малювання (1/2 роздільності ≈ 2 МБ).
 inline void release() { Cache& c = cache(); if (c.s) { cairo_surface_destroy(c.s); c.s = nullptr; c.mtime = 0; } }
@@ -807,6 +811,21 @@ inline const char* shared_css() {
 .sysui-pop      { animation: sysui-pop 320ms cubic-bezier(0.22, 1, 0.36, 1); }
 .sysui-pop-down { animation: sysui-pop-down 320ms cubic-bezier(0.22, 1, 0.36, 1); }
 .bounce         { animation: sysui-bounce 1100ms cubic-bezier(0.3, 0.7, 0.4, 1) 2; }
+/* #220: пружинний підскок під час запуску — затухаючі стрибки зі сплющенням при «приземленні», цикл до появи вікна */
+@keyframes sysui-spring {
+    0%   { transform: none; }
+    14%  { transform: translateY(-22px) scale(0.96, 1.06); }
+    28%  { transform: translateY(0) scale(1.10, 0.90); }
+    38%  { transform: translateY(-11px) scale(0.98, 1.03); }
+    50%  { transform: translateY(0) scale(1.05, 0.95); }
+    58%  { transform: translateY(-5px); }
+    66%  { transform: translateY(0) scale(1.02, 0.98); }
+    72%  { transform: translateY(-2px); }
+    78%  { transform: none; }
+    100% { transform: none; }
+}
+.spring-launch  { animation: sysui-spring 1250ms cubic-bezier(0.33, 0, 0.3, 1) infinite; }
+/* скляна заставка запуску (namespace launch_splash) — стиль задає dock.cpp lsplash::ensure_css (радіус = decoration:rounding) */
 /* «здача» вікна в іконку: вдавлюється (плющиться), відскакує з перебігом, вгамовується */
 @keyframes sysui-genie-squash {
     0%   { -gtk-icon-transform: none; opacity: 1; }
@@ -860,6 +879,31 @@ inline void apply_font_setting() {
     gtk_css_provider_load_from_string(fp, css.c_str());
 }
 
+inline void apply_liquid_glass_style() {
+    static GtkCssProvider* lg = nullptr;
+    static std::string last_key;
+    const auto& st = settings();
+    bool on = (st.liquid_glass != "off" && !st.eco_effects);
+    bool lt = is_light_theme();
+    std::string key = on ? (lt ? "1L" : "1D") : "0";
+    if (lg && key == last_key) return;
+    last_key = key;
+    GdkDisplay* d = gdk_display_get_default();
+    if (!d) return;
+    if (!lg) {
+        lg = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(d, GTK_STYLE_PROVIDER(lg), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 10);
+    }
+    if (!on) { gtk_css_provider_load_from_string(lg, ""); return; }
+    std::ifstream f(home() + "/.config/SYSui/data/liquid-glass.css");
+    if (!f.good()) { gtk_css_provider_load_from_string(lg, ""); return; }
+    std::stringstream ss; ss << f.rdbuf();
+    std::string all = ss.str();
+    size_t pos = all.find("/* @LIGHT */");
+    std::string css = (pos == std::string::npos) ? all : (lt ? all.substr(pos) : all.substr(0, pos));
+    gtk_css_provider_load_from_string(lg, css.c_str());
+}
+
 inline void install_shared_style() {
     static GtkCssProvider* p = nullptr;
     if (p) return;
@@ -870,11 +914,12 @@ inline void install_shared_style() {
     gtk_style_context_add_provider_for_display(d, GTK_STYLE_PROVIDER(p), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
     apply_animation_setting();
     apply_font_setting();
-    // Перемикач анімацій і шрифт застосовуються наживо
+    apply_liquid_glass_style();
+    // Перемикач анімацій, шрифт і стиль «Рідке скло» застосовуються наживо
     g_timeout_add_seconds(2, [](gpointer) -> gboolean {
         static long long last = -1;
         long long st = theme_stamp();
-        if (st != last) { last = st; apply_animation_setting(); apply_font_setting(); }
+        if (st != last) { last = st; apply_animation_setting(); apply_font_setting(); apply_liquid_glass_style(); }
         return G_SOURCE_CONTINUE;
     }, nullptr);
 }

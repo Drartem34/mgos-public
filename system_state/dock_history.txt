@@ -1,11 +1,12 @@
+org.gnome.nautilus|org.gnome.nautilus|nautilus
+testsplash|kitty|testsplash
+io.mrarm.mcpelauncher-ui-qt|io.mrarm.mcpelauncher|/usr/bin/flatpak
+minecraft-launcher|minecraft-launcher|minecraft-launcher
+firefox|firefox|/usr/lib/firefox/firefox
+org.mgos.launchsplash|application-x-executable|org.mgos.launchsplash
 vesktop|vesktop|/usr/bin/vesktop
 steam|steam|steam
-spotify|spotify|spotify-launcher
 steam_app_4048602687|application-x-executable|steam -applaunch 4048602687
 xdg-desktop-portal-gtk|applications-system-symbolic|/usr/lib/xdg-desktop-portal-gtk
 steam_app_3589916661|application-x-executable|steam -applaunch 3589916661
 ai.storyteller.photocraft|ai.storyteller.photocraft|"/home/doki/Downloads/photocraft-0.7.0-linux-x86_64.AppImage"
-com.megumin.installer|com.megumin.installer|"/home/doki/.local/share/mgos/recovery/install-gui.sh"
-mgos-zram-setup|kitty|mgos-zram-setup
-zenity|zenity|zenity
-mpv|mpv|mpv
