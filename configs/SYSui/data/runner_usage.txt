@@ -7,7 +7,7 @@ Kingdom Two Crowns.desktop 0
 Lossless Scaling.desktop 0
 Modrinth App.desktop 0
 Proton 9.0.desktop 0
-Steam Linux Runtime 3.0 (sniper).desktop 0
+Steam Linux Runtime 3.0 (sniper).desktop 1
 Uncrashed  FPV Drone Simulator.desktop 0
 ai.storyteller.photocraft.desktop 0
 antigravity-ide.desktop 0

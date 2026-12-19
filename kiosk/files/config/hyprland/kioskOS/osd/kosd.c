@@ -4,9 +4,14 @@
 // нове значення і одразу виходять. Через ~1.2 с після останньої зміни плашка ховається і процес завершується.
 // Малювання — програмно у wl_shm (2 буфери по ~40 КБ), без GTK/cairo/шрифтів. Простій = 0 CPU (poll без таймерів).
 //
-//   kosd vol up|down|mute     kosd bri up|down|upf|downf     kosd kbd up|down
-//   kosd trk next|prev|toggle — playerctl + плашка «значок + назва — виконавець». Текст малюється мінімальним
+//   kosd vol up|down|mute|show     kosd bri up|down|upf|downf|show     kosd kbd up|down|show
+//   kosd trk next|prev|toggle|show — playerctl + плашка «значок + назва — виконавець». Текст малюється мінімальним
 //   TrueType-растеризатором (SF Compact з /usr/share/fonts): шрифт мапиться в пам'ять лише на час рендера рядка, кеша немає.
+//   kosd mic toggle|up|down|show — мікрофон (@DEFAULT_AUDIO_SOURCE@);  kosd caps — стан Caps Lock (LED у sysfs, bindl на Caps_Lock)
+//   kosd bat — батарея/зарядка (sysfs, зелена/червона доріжка);  kosd shot <файл.png> — «Знімок збережено» з мініатюрою
+//   kosd mode cycle — режим живлення (powerprofilesctl)
+// «Острів»: поки плашка повністю розкрита, її тіло приймає вказівник — наведення тримає її відкритою,
+// клік по треку = play/pause, по іншій плашці = згорнути. Поза тілом — клік наскрізь.
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stddef.h>
@@ -47,8 +52,8 @@ extern char **environ;
 #define IN_MS 420
 #define OUT_MS 200
 
-enum { K_VOL, K_BRI, K_KBD, K_TRK, K_MODE };
-#define IS_TXT(k) ((k) == K_TRK || (k) == K_MODE)   // плашка з текстом (трек / режим живлення)
+enum { K_VOL, K_BRI, K_KBD, K_TRK, K_MODE, K_MIC, K_CAPS, K_BAT, K_SHOT, K_N };   // нові — лише в кінець (протокол сокета)
+#define IS_TXT(k) ((k) == K_TRK || (k) == K_MODE || (k) == K_CAPS || (k) == K_SHOT)   // плашка з текстом
 #define AS 28             // сторона квадрата обкладинки (пікселі)
 static char gtxt[232], gart[200]; static int txt_new;     // текст треку («назва — виконавець») і шлях до файла обкладинки
 static uint8_t art_px[AS * AS * 3]; static int art_ok;     // обкладинка, зменшена до AS×AS (RGB)
@@ -132,18 +137,32 @@ static int step_dev(const char *devdir, int dir, int pct, int minv, int *percent
     return 0;
 }
 
+// батарея: pct = заряд, *chg = 1 якщо заряджається/повна (sysfs power_supply, перший BAT*)
+static int do_bat(int *pct, int *chg) {
+    char dev[256], p[300], st[32] = "";
+    if (first_dev("/sys/class/power_supply", "BAT", dev, sizeof dev)) return -1;
+    snprintf(p, sizeof p, "%s/capacity", dev); int c = read_int(p); if (c < 0) return -1;
+    snprintf(p, sizeof p, "%s/status", dev);
+    int fd = open(p, O_RDONLY); if (fd >= 0) { int n = read(fd, st, sizeof st - 1); close(fd); st[n > 0 ? n : 0] = 0; }
+    *pct = c > 100 ? 100 : c; *chg = st[0] == 'C' || st[0] == 'F';   // Charging / Full
+    return 0;
+}
+
 static int do_action(int kind, const char *act, int *pct, int *muted) {
     *muted = 0;
-    if (kind == K_VOL) {
-        if (!strcmp(act, "up")) { char *a[] = {"wpctl","set-volume","-l","1.0","@DEFAULT_AUDIO_SINK@","5%+",NULL}; run_wait(a); }
-        else if (!strcmp(act, "down")) { char *a[] = {"wpctl","set-volume","@DEFAULT_AUDIO_SINK@","5%-",NULL}; run_wait(a); }
-        else if (!strcmp(act, "mute")) { char *a[] = {"wpctl","set-mute","@DEFAULT_AUDIO_SINK@","toggle",NULL}; run_wait(a); }
-        char *g[] = {"wpctl","get-volume","@DEFAULT_AUDIO_SINK@",NULL};
+    if (kind == K_VOL || kind == K_MIC) {
+        char *node = kind == K_VOL ? "@DEFAULT_AUDIO_SINK@" : "@DEFAULT_AUDIO_SOURCE@";
+        if (!strcmp(act, "up")) { char *a[] = {"wpctl","set-volume","-l","1.0",node,"5%+",NULL}; run_wait(a); }
+        else if (!strcmp(act, "down")) { char *a[] = {"wpctl","set-volume",node,"5%-",NULL}; run_wait(a); }
+        else if (!strcmp(act, "mute") || !strcmp(act, "toggle")) { char *a[] = {"wpctl","set-mute",node,"toggle",NULL}; run_wait(a); }
+        char *g[] = {"wpctl","get-volume",node,NULL};
         char b[96]; if (run_read(g, b, sizeof b)) return -1;
         double v; if (sscanf(b, "Volume: %lf", &v) != 1) return -1;
         *pct = (int)(v * 100 + 0.5); *muted = strstr(b, "MUTED") != NULL; return 0;
     }
+    if (kind == K_BAT) return do_bat(pct, muted);
     char dev[256];
+    int show = !strcmp(act, "show");                       // лише показати поточне значення
     if (kind == K_BRI) {
         if (first_dev("/sys/class/backlight", NULL, dev, sizeof dev)) return -1;
         int fine = act[strlen(act) - 1] == 'f';
@@ -151,14 +170,15 @@ static int do_action(int kind, const char *act, int *pct, int *muted) {
         int minv = 1;
         char pm[300]; snprintf(pm, sizeof pm, "%s/max_brightness", dev);
         int m = read_int(pm); if (m > 0 && !fine) minv = m / 100 > 0 ? m / 100 : 1;
+        if (show) { char pb[300]; snprintf(pb, sizeof pb, "%s/brightness", dev); int c = read_int(pb); if (m <= 0 || c < 0) return -1; *pct = (int)(c * 100.0 / m + 0.5); return 0; }
         return step_dev(dev, dir, fine ? 1 : 5, minv, pct);
     }
     // клавіатура: рівні 0..max (Samsung: 0–3), крок = один рівень
     if (first_dev("/sys/class/leds", "kbd_backlight", dev, sizeof dev)) return -1;
     char pb[300], pm[300]; snprintf(pb, sizeof pb, "%s/brightness", dev); snprintf(pm, sizeof pm, "%s/max_brightness", dev);
     int mx = read_int(pm), cur = read_int(pb); if (mx <= 0 || cur < 0) return -1;
-    int nv = cur + (act[0] == 'u' ? 1 : -1); if (nv > mx) nv = mx; if (nv < 0) nv = 0;
-    if (write_int(pb, nv)) return -1;
+    int nv = show ? cur : cur + (act[0] == 'u' ? 1 : -1); if (nv > mx) nv = mx; if (nv < 0) nv = 0;
+    if (!show && write_int(pb, nv)) return -1;
     *pct = nv * 100 / mx; return 0;
 }
 
@@ -284,7 +304,8 @@ static void art_load(const char *path) {
 
 // виконує дію, чекає оновлення метаданих і формує txt = "назва — виконавець"; icon: 0 next, 1 prev, 2 toggle
 static int do_trk(const char *act, int *icon, char *txt, size_t sz) {
-    *icon = !strcmp(act, "next") ? 0 : !strcmp(act, "prev") ? 1 : !strcmp(act, "toggle") ? 2 : -1;
+    int show = !strcmp(act, "show");                                     // лише показати поточний трек (без дії)
+    *icon = !strcmp(act, "next") ? 0 : !strcmp(act, "prev") ? 1 : !strcmp(act, "toggle") || show ? 2 : -1;
     if (*icon < 0) return -1;
     char before[700], cur[700];
     pick_player(); read_meta(before, sizeof before);
@@ -292,8 +313,8 @@ static int do_trk(const char *act, int *icon, char *txt, size_t sz) {
     char **cmd = *icon == 0 ? nx : *icon == 1 ? pv : tg;
     if (!gpl[0]) { cmd[1] = cmd[3]; cmd[2] = NULL; }                    // музичного плеєра немає — default playerctl
     char pl[64] = ""; { const char *t = strchr(before, '\t'); size_t n = t ? (size_t)(t - before) : strlen(before); if (n < sizeof pl) { memcpy(pl, before, n); pl[n] = 0; } }
-    if (!before[0] || !is_music_player(pl)) { run_wait(cmd); return -1; }   // не музичний плеєр (або немає) — дію виконуємо, плашки немає
-    run_wait(cmd);
+    if (!before[0] || !is_music_player(pl)) { if (!show) run_wait(cmd); return -1; }   // не музичний плеєр (або немає) — дію виконуємо, плашки немає
+    if (!show) run_wait(cmd);
     memcpy(cur, before, sizeof cur);
     if (*icon < 2) for (int i = 0; i < 5; i++) {                         // плеєр міняє трек не миттєво
         usleep(80000); read_meta(cur, sizeof cur);
@@ -586,6 +607,15 @@ static float icon_cov(int kind, float level, int muted, float x, float y) {   //
 }
 
 // трикутник (a,b,c) з будь-яким обходом: signed distance (>0 — зовні)
+static float sd_tri(float x, float y, float ax, float ay, float bx, float by, float cx, float cy) {
+    float o = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax); o = o < 0 ? -1.0f : 1.0f;
+    const float v[4][2] = { {ax, ay}, {bx, by}, {cx, cy}, {ax, ay} }; float d = -1e9f;
+    for (int i = 0; i < 3; i++) {
+        float ex = v[i + 1][0] - v[i][0], ey = v[i + 1][1] - v[i][1];
+        float e = -o * (ex * (y - v[i][1]) - ey * (x - v[i][0])) / sqrtf(ex * ex + ey * ey); if (e > d) d = e;
+    }
+    return d;
+}
 // нейтральна нота ♪ (коли обкладинки немає); x,y відносно центру значка
 static float trk_note(float x, float y) {
     float head = cov(sqrtf((x + 2.5f) * (x + 2.5f) + (y - 5.0f) * (y - 5.0f)) - 3.6f);
@@ -605,9 +635,52 @@ static int do_mode(char *txt, size_t sz, int *lvl) {
     gart[0] = 0;
     return 0;
 }
+// Caps Lock: стан LED у sysfs (*::capslock). Викликається з bindl на Caps_Lock — LED оновлюється трохи пізніше за клавішу
+static int do_caps(char *txt, size_t sz, int *on) {
+    char dev[256], pb[300];
+    if (first_dev("/sys/class/leds", "capslock", dev, sizeof dev)) return -1;
+    snprintf(pb, sizeof pb, "%s/brightness", dev);
+    int prev = read_int(pb), v = prev;
+    for (int i = 0; i < 6 && v == prev; i++) { usleep(25000); v = read_int(pb); }   // чекаємо до 150 мс на зміну стану
+    if (v < 0) return -1;
+    *on = v > 0; snprintf(txt, sz, "Caps Lock %s", *on ? "увімкнено" : "вимкнено"); gart[0] = 0;
+    return 0;
+}
+// Знімок екрана: мініатюра файла (png/jpg) + підпис
+static int do_shot(const char *path, char *txt, size_t sz) {
+    struct stat st; if (!path || stat(path, &st) || !S_ISREG(st.st_mode)) return -1;
+    snprintf(gart, sizeof gart, "%.199s", path);
+    snprintf(txt, sz, "Знімок збережено");
+    return 0;
+}
+// значки нових плашок; x,y відносно центру значка
+static float mic_icon(int muted, float x, float y) {
+    float c = cov(sd_rbox(x, y, 0, -2.2f, 2.3f, 4.6f, 2.3f));                             // капсула
+    float r = sqrtf(x * x + (y + 1.0f) * (y + 1.0f));
+    if (y > -1.0f) c = fmaxf(c, cov(fabsf(r - 4.8f) - 0.55f));                            // дужка
+    c = fmaxf(c, cov(sd_seg(x, y, 0, 3.8f, 0, 6.6f) - 0.55f));                             // ніжка
+    c = fmaxf(c, cov(sd_seg(x, y, -3.2f, 6.8f, 3.2f, 6.8f) - 0.55f));                      // підставка
+    if (muted) c = fmaxf(c, cov(sd_seg(x, y, -6.5f, -6.5f, 6.5f, 6.5f) - 0.7f));         // перекреслено
+    return c;
+}
+static float sd_tri(float x, float y, float ax, float ay, float bx, float by, float cx, float cy);
+static float bat_icon(float lvl, int chg, float x, float y) {
+    float c = cov(fabsf(sd_rbox(x, y, -0.8f, 0, 7.2f, 3.9f, 1.3f)) - 0.5f);              // корпус
+    c = fmaxf(c, cov(sd_rbox(x, y, 7.3f, 0, 0.7f, 1.7f, 0.4f)));                            // клема
+    float iw = 11.6f * clampf(lvl, 0.04f, 1);                                               // заповнення зліва направо
+    c = fmaxf(c, cov(sd_rbox(x, y, -6.6f + iw / 2, 0, iw / 2, 2.3f, 0.6f)));
+    if (chg) c = fmaxf(c, cov(sd_tri(x, y, -0.8f, -5.8f, -3.4f, 0.6f, 0.6f, 0.6f) - 0.2f)), c = fmaxf(c, cov(sd_tri(x, y, 0.8f, 5.8f, 3.4f, -0.6f, -0.6f, -0.6f) - 0.2f));   // блискавка
+    return c;
+}
+static float cam_icon(float x, float y) {
+    float c = cov(fabsf(sd_rbox(x, y, 0, 0.8f, 7.5f, 4.8f, 1.6f)) - 0.55f);              // корпус
+    c = fmaxf(c, cov(sd_rbox(x, y, -3.0f, -4.6f, 2.0f, 0.9f, 0.5f)));                      // виступ
+    c = fmaxf(c, cov(fabsf(sqrtf(x * x + (y - 1.0f) * (y - 1.0f)) - 2.6f) - 0.55f));       // об'єктив
+    return c;
+}
 
 static void draw(uint32_t *px, int kind, int pct, int muted, float s) {
-    float lvl = muted ? 0 : pct / 100.0f; if (lvl > 1) lvl = 1;
+    float lvl = muted && kind != K_BAT ? 0 : pct / 100.0f; if (lvl > 1) lvl = 1;   // для батареї muted = «заряджається»
     const int bwk = IS_TXT(kind) ? BWT : BWV, LW = bwk + 2 * FIL, ox = (W - LW) / 2;   // тіло плашки по центру буфера
     const float tx0 = FIL + 40, tx1 = FIL + bwk - 20, ty = 17.0f, th = 3.2f;  // доріжка
     const float ix = FIL + 22, iy = 17.0f;                                    // значок
@@ -626,22 +699,35 @@ static void draw(uint32_t *px, int kind, int pct, int muted, float s) {
             if (fx < xl && fx > xl - fr && fy < fr) a = fmaxf(a, clampf(sqrtf((fx - xl + fr) * (fx - xl + fr) + (fy - fr) * (fy - fr)) - fr + 0.5f, 0, 1));
             if (fx > xr && fx < xr + fr && fy < fr) a = fmaxf(a, clampf(sqrtf((fx - xr - fr) * (fx - xr - fr) + (fy - fr) * (fy - fr)) - fr + 0.5f, 0, 1));
         }
-        float g = 0;
+        float g = 0, fl = 0;
         if (ca > 0 && IS_TXT(kind)) {
-            float v = kind == K_MODE || art_ok ? 0 : trk_note(fx - ix, fy - iy), t = 0; int tx = x - (int)TX0;
+            float v = 0, t = 0; int tx = x - (int)TX0;
+            if (kind == K_TRK && !art_ok) v = trk_note(fx - ix, fy - iy);
+            else if (kind == K_SHOT && !art_ok) v = cam_icon(fx - ix, fy - iy);
+            else if (kind == K_CAPS) v = cov(fabsf(sd_rbox(fx - ix, fy - iy, 0, 0, 7.5f, 6.0f, 2.0f)) - 0.55f);   // контур клавіші (крапка — нижче, кольором)
             if (tx >= 0 && tx < TW) t = tmask[y * TW + tx] / 255.0f;
             g = fmaxf(v, t) * ca;
         } else if (ca > 0) {
-            float v = icon_cov(kind, lvl, muted, fx - ix, fy - iy);
+            float v = kind == K_MIC ? mic_icon(muted, fx - ix, fy - iy) : kind == K_BAT ? bat_icon(lvl, muted, fx - ix, fy - iy) : icon_cov(kind, lvl, muted, fx - ix, fy - iy);
             float tr = cov(sd_rbox(fx, fy, (tx0 + tx1) / 2, ty, (tx1 - tx0) / 2, th / 2, th / 2));
             float fe = tx0 + (tx1 - tx0) * lvl;
-            float fl = lvl > 0 ? cov(sd_rbox(fx, fy, (tx0 + fe) / 2, ty, (fe - tx0) / 2, th / 2, th / 2)) : 0;
+            fl = lvl > 0 ? cov(sd_rbox(fx, fy, (tx0 + fe) / 2, ty, (fe - tx0) / 2, th / 2, th / 2)) : 0;
             g = fmaxf(v, fmaxf(tr * 0.22f, fl)) * ca;
         }
         uint32_t c = (uint32_t)(g * 255 + 0.5f), al = (uint32_t)(a * 255 + 0.5f);
         uint32_t cc = c * al / 255;                                           // premultiplied ARGB
         uint32_t cr = cc, cg = cc, cb = cc;
-        if (ca > 0 && kind == K_TRK && art_ok) {                              // обкладинка зліва, з заокругленням
+        if (ca > 0 && kind == K_BAT && fl > 0) {                              // доріжка батареї: зарядка — зелена, ≤20 % — червона, інакше біла
+            int r_ = muted ? 52 : pct <= 20 ? 255 : 255, g_ = muted ? 199 : pct <= 20 ? 69 : 255, b_ = muted ? 89 : pct <= 20 ? 58 : 255;
+            float m = fl * ca;
+            cr = (uint32_t)(r_ * m * al / 255 + 0.5f); cg = (uint32_t)(g_ * m * al / 255 + 0.5f); cb = (uint32_t)(b_ * m * al / 255 + 0.5f);
+        }
+        if (ca > 0 && kind == K_CAPS) {                                       // крапка в клавіші: зелена — Caps увімкнено, сіра — вимкнено
+            float cv = cov(sqrtf((fx - ix) * (fx - ix) + (fy - iy) * (fy - iy)) - 2.6f) * ca;
+            if (cv > 0) { int r_ = pct ? 52 : 110, g_ = pct ? 199 : 110, b_ = pct ? 89 : 110;
+                cr = (uint32_t)(r_ * cv * al / 255 + 0.5f); cg = (uint32_t)(g_ * cv * al / 255 + 0.5f); cb = (uint32_t)(b_ * cv * al / 255 + 0.5f); }
+        }
+        if (ca > 0 && (kind == K_TRK || kind == K_SHOT) && art_ok) {          // обкладинка / мініатюра знімка зліва, з заокругленням
             int ax = (int)(fx - (ix - AS / 2.0f)), ay = (int)(fy - (iy - AS / 2.0f));
             if (ax >= 0 && ax < AS && ay >= 0 && ay < AS) {
                 float m = cov(sd_rbox(fx, fy, ix, iy, AS / 2.0f, AS / 2.0f, 6.0f)) * ca;
@@ -669,12 +755,30 @@ static struct wl_compositor *comp; static struct wl_shm *shm; static struct zwlr
 static struct wl_surface *surf; static struct zwlr_layer_surface_v1 *lsurf;
 static struct wl_buffer *buf[2]; static int busy[2]; static uint32_t *pix[2];
 static int configured, closed_;
+// вказівник (острів): наведення тримає плашку відкритою, клік — play/pause (трек) або згорнути, колесо — ± крок
+static struct wl_seat *seat; static struct wl_pointer *ptr;
+static int hover, click, scroll;
+static void pt_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)p; (void)s; (void)sf; (void)x; (void)y; hover = 1; }
+static void pt_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) { (void)d; (void)p; (void)s; (void)sf; hover = 0; }
+static void pt_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)p; (void)t; (void)x; (void)y; }
+static void pt_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) { (void)d; (void)p; (void)s; (void)t; (void)b; if (st == WL_POINTER_BUTTON_STATE_PRESSED) click = 1; }
+static void pt_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t ax, wl_fixed_t v) { (void)d; (void)p; (void)t; if (ax == WL_POINTER_AXIS_VERTICAL_SCROLL && v) scroll = v < 0 ? -1 : 1; }
+static const struct wl_pointer_listener pt_l = { pt_enter, pt_leave, pt_motion, pt_button, pt_axis };
+static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) { (void)d; if ((caps & WL_SEAT_CAPABILITY_POINTER) && !ptr) { ptr = wl_seat_get_pointer(s); wl_pointer_add_listener(ptr, &pt_l, NULL); } }
+static const struct wl_seat_listener seat_l = { seat_caps };   // версія 1: лише capabilities
 
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver) {
     (void)d;
     if (!strcmp(iface, "wl_compositor")) comp = wl_registry_bind(r, name, &wl_compositor_interface, 4);
     else if (!strcmp(iface, "wl_shm")) shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     else if (!strcmp(iface, "zwlr_layer_shell_v1")) lsh = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, ver < 4 ? ver : 4);
+    else if (!strcmp(iface, "wl_seat") && !seat) { seat = wl_registry_bind(r, name, &wl_seat_interface, 1); wl_seat_add_listener(seat, &seat_l, NULL); }
+}
+// тіло плашки приймає вказівник лише коли повністю розкрита (інакше — клік наскрізь)
+static void set_input(int kind, int on) {
+    struct wl_region *rg = wl_compositor_create_region(comp);
+    if (on) { int bwk = IS_TXT(kind) ? BWT : BWV; wl_region_add(rg, (W - bwk) / 2, 0, bwk, H); }
+    wl_surface_set_input_region(surf, rg); wl_region_destroy(rg);
 }
 static void reg_rm(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
 static const struct wl_registry_listener reg_l = { reg_global, reg_rm };
@@ -715,7 +819,7 @@ static int recv_msgs(int us, int *kk, int *pp, int *mm) {
         memcpy(&cr, CMSG_DATA(c), sizeof cr);
         if (cr.uid != getuid()) continue;
         b[r] = 0; int k, p, m, nn = 0;
-        if (sscanf(b, "%d %d %d%n", &k, &p, &m, &nn) < 3 || k < K_VOL || k > K_MODE) continue;
+        if (sscanf(b, "%d %d %d%n", &k, &p, &m, &nn) < 3 || k < K_VOL || k >= K_N) continue;
         if (IS_TXT(k)) { const char *t = b + nn; if (*t == ' ') t++;
             char *ta = strchr(t, '\t'); if (ta) *ta++ = 0;
             snprintf(gtxt, sizeof gtxt, "%s", t); snprintf(gart, sizeof gart, "%s", ta ? ta : ""); txt_new = 1; }
@@ -725,13 +829,17 @@ static int recv_msgs(int us, int *kk, int *pp, int *mm) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3) { fprintf(stderr, "kosd vol|bri|kbd|trk дія\n"); return 2; }
-    int kind = !strcmp(argv[1], "vol") ? K_VOL : !strcmp(argv[1], "bri") ? K_BRI : !strcmp(argv[1], "kbd") ? K_KBD : !strcmp(argv[1], "trk") ? K_TRK : !strcmp(argv[1], "mode") ? K_MODE : -1;
+    if (argc < 2) { fprintf(stderr, "kosd vol|bri|kbd|mic дія | trk next|prev|toggle|show | mode cycle | caps | bat | shot файл\n"); return 2; }
+    int kind = !strcmp(argv[1], "vol") ? K_VOL : !strcmp(argv[1], "bri") ? K_BRI : !strcmp(argv[1], "kbd") ? K_KBD : !strcmp(argv[1], "trk") ? K_TRK : !strcmp(argv[1], "mode") ? K_MODE
+             : !strcmp(argv[1], "mic") ? K_MIC : !strcmp(argv[1], "caps") ? K_CAPS : !strcmp(argv[1], "bat") ? K_BAT : !strcmp(argv[1], "shot") ? K_SHOT : -1;
     if (kind < 0) return 2;
-    int pct, muted = 0;
-    if (kind == K_TRK) { if (do_trk(argv[2], &pct, gtxt, sizeof gtxt)) return 1; txt_new = 1; }
+    const char *act = argc > 2 ? argv[2] : "show";
+    int pct = 0, muted = 0;
+    if (kind == K_TRK) { if (do_trk(act, &pct, gtxt, sizeof gtxt)) return 1; txt_new = 1; }
     else if (kind == K_MODE) { if (do_mode(gtxt, sizeof gtxt, &pct)) return 1; txt_new = 1; }
-    else if (do_action(kind, argv[2], &pct, &muted)) return 1;
+    else if (kind == K_CAPS) { if (do_caps(gtxt, sizeof gtxt, &pct)) return 1; txt_new = 1; }
+    else if (kind == K_SHOT) { if (do_shot(argc > 2 ? argv[2] : NULL, gtxt, sizeof gtxt)) return 1; txt_new = 1; }
+    else if (do_action(kind, act, &pct, &muted)) return 1;
 
     // вже є екземпляр → передаємо йому значення
     struct sockaddr_un sa; int sl = abstract_addr(&sa);
@@ -797,7 +905,20 @@ int main(int argc, char **argv) {
 
     for (;;) {
         double t = now_ms();
-        if (phase == 0) { vis = ph_from + (1 - ph_from) * spring((t - ph_start) / IN_MS); if (t - ph_start >= IN_MS) { vis = 1; phase = 1; } }
+        if (phase == 0) { vis = ph_from + (1 - ph_from) * spring((t - ph_start) / IN_MS); if (t - ph_start >= IN_MS) { vis = 1; phase = 1; dirty = 1; set_input(kk, 1); } }
+        else if (phase == 1) {                                      // острів: реакція на вказівник
+            if (hover && hold_until < t + 600) hold_until = t + 600;   // наведено — тримаємо; після відведення ще 0,6 с
+            if (scroll && (kk == K_VOL || kk == K_BRI || kk == K_KBD || kk == K_MIC)) {   // колесо — крок як клавішею
+                int np, nm; if (!do_action(kk, scroll < 0 ? "up" : "down", &np, &nm)) { pp = np; mm = nm; dirty = 1; }
+                hold_until = t + HOLD_MS; scroll = 0;
+            }
+            if (click) { click = 0; scroll = 0;
+                if (kk == K_TRK) {                                  // клік по треку — play/pause, плашка лишається
+                    char *tg[] = {"playerctl", "-p", gpl, "play-pause", NULL}; if (!gpl[0]) { tg[1] = tg[3]; tg[2] = NULL; }
+                    run_wait(tg); pp = 2; dirty = 1; hold_until = t + HOLD_MS;
+                } else { phase = 2; ph_start = t; ph_from = vis; set_input(kk, 0); }   // по іншій — згорнути
+            }
+        }
         else if (phase == 2) {
             vis = ph_from * (1 - ease((t - ph_start) / OUT_MS));
             if (t - ph_start >= OUT_MS) {
@@ -806,13 +927,13 @@ int main(int argc, char **argv) {
                 dirty = 1; hold_until = t + HOLD_MS; phase = 0; ph_start = t; ph_from = 0; vis = 0;
             }
         }
-        else if (t >= hold_until) { phase = 2; ph_start = t; ph_from = 1; }
+        if (phase == 1 && t >= hold_until) { phase = 2; ph_start = t; ph_from = 1; set_input(kk, 0); }
 
         if (phase != 1) dirty = 1;                                  // анімація → перемалювати кадр
         if (dirty && frame_ready) {                                // малюємо лише коли композитор готовий до кадру
             if (busy[cur]) cur ^= 1;
             if (!busy[cur]) {
-                if (txt_new && IS_TXT(kk)) { txt_center = kk == K_MODE; render_text(gtxt); art_load(gart); txt_new = 0; }   // шрифт відкривається лише тут
+                if (txt_new && IS_TXT(kk)) { txt_center = kk != K_TRK; render_text(gtxt); art_load(gart); txt_new = 0; }   // шрифт відкривається лише тут
                 draw(pix[cur], kk, pp, mm, vis); wl_surface_attach(surf, buf[cur], 0, 0); wl_surface_damage_buffer(surf, 0, 0, W, H); busy[cur] = 1; dirty = 0;
                 fcb = wl_surface_frame(surf); wl_callback_add_listener(fcb, &fr_l, NULL); frame_ready = 0;
                 wl_surface_commit(surf);
@@ -829,10 +950,12 @@ int main(int argc, char **argv) {
         if (n > 0 && (pf[0].revents & POLLIN)) { wl_display_read_events(dpy); wl_display_dispatch_pending(dpy); } else wl_display_cancel_read(dpy);
         if (closed_) break;
         if (n > 0 && (pf[1].revents & POLLIN)) {
+            int pk = kk;
             if (recv_msgs(us, &kk, &pp, &mm)) {
                 dirty = 1;
                 double tn = now_ms(); hold_until = tn + HOLD_MS;
                 if (phase == 2) { phase = 0; ph_start = tn; ph_from = vis; }
+                else if (phase == 1 && pk != kk) set_input(kk, 1);   // інша ширина тіла → оновити область вводу
             }
         }
         if (!animating && !dirty && n <= 0 && now_ms() < hold_until) continue;   // нічого не змінилось

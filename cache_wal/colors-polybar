@@ -1,8 +1,8 @@
-background = d90a0a19
-background-alt = 59596e
-foreground = c1c1c5
-foreground-alt = c1c1c5
-primary = 847C90
-secondary = 7C8293
-alert = 9894A6
-disabled = c1c1c5
+background = d9100709
+background-alt = 69565c
+foreground = c3c1c1
+foreground-alt = c3c1c1
+primary = 910926
+secondary = AD0327
+alert = 916470
+disabled = c3c1c1

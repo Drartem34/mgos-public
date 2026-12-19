@@ -517,6 +517,7 @@ inline void on_theme_change(std::function<void()> cb) {
 }
 
 inline bool is_light_theme() { return color_scheme() != "prefer-dark"; }
+inline std::string accent_ui();
 
 // «Нове OSD (Beta)»: якщо увімкнено в Налаштуваннях — показує плашку mgos-kosd (поверх topbar) і повертає true;
 // тоді старий OSD цього типу НЕ показується. kind: "vol"|"bri"|"kbd". Вимкнено → false, нічого не робить.
@@ -525,7 +526,9 @@ inline bool beta_osd_show(const char* kind, int pct, bool muted = false) {
     std::string bin = home() + "/.config/SYSui/bin/mgos-kosd";
     if (access(bin.c_str(), X_OK) != 0) return false;   // немає бінарника — лишаємось на старому OSD
     std::string p = std::to_string(std::clamp(pct, 0, 100));
-    const char* argv[] = { bin.c_str(), kind, p.c_str(), muted ? "1" : "0", is_light_theme() ? "1" : "0", nullptr };
+    std::string acc = accent_ui();                       // колір доріжки = акцент mgOS (острів — частина системи, не окрема штука)
+    if (acc.size() != 7 || acc[0] != '#') acc = "#ffffff";
+    const char* argv[] = { bin.c_str(), kind, p.c_str(), muted ? "1" : "0", is_light_theme() ? "1" : "0", acc.c_str(), nullptr };
     GPid pid = 0;
     if (g_spawn_async(nullptr, (gchar**)argv, nullptr, (GSpawnFlags)(G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &pid, nullptr))
         g_child_watch_add(pid, [](GPid p, gint, gpointer) { g_spawn_close_pid(p); }, nullptr);   // без зомбі

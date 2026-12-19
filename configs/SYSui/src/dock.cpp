@@ -3453,6 +3453,33 @@ static void activate(GtkApplication* app, gpointer) {
     // запечений блюр під плашкою доку (центрований по горизонталі, притиснутий до низу)
     gtk_window_set_child(GTK_WINDOW(window), sysui::bb::underlay(window, outer, "dock", 20,
         [plate](std::vector<GtkWidget*>& v) { v.push_back(plate); }, true, true));
+    // Вікно доку має СТАЛУ висоту, тож area блюру не отримує "resize" при рості/закритті панелі дій →
+    // запечений блюр лишався розміру розкритої панелі. Перемальовуємо його кожен кадр лише поки триває анімація.
+    {
+        GtkWidget* ov = gtk_window_get_child(GTK_WINDOW(window));
+        GtkWidget* barea = ov ? gtk_widget_get_first_child(ov) : nullptr;
+        if (barea && g_ap_rev) {
+            g_object_set_data(G_OBJECT(g_ap_rev), "blur-area", barea);
+            auto kick = +[](GObject* o, GParamSpec*, gpointer) {
+                GtkWidget* a = (GtkWidget*)g_object_get_data(o, "blur-area");
+                if (!a) return;
+                gtk_widget_queue_draw(a);
+                gint64 until = g_get_monotonic_time() + 800000;
+                g_object_set_data(o, "blur-until", GSIZE_TO_POINTER((gsize)until));
+                if (g_object_get_data(o, "blur-tick")) return;
+                g_object_set_data(o, "blur-tick", GINT_TO_POINTER(1));
+                gtk_widget_add_tick_callback(a, [](GtkWidget* w, GdkFrameClock*, gpointer ro) -> gboolean {
+                    gtk_widget_queue_draw(w);
+                    gint64 u = (gint64)(gsize)g_object_get_data(G_OBJECT(ro), "blur-until");
+                    if (g_get_monotonic_time() < u) return G_SOURCE_CONTINUE;
+                    g_object_set_data(G_OBJECT(ro), "blur-tick", nullptr);
+                    return G_SOURCE_REMOVE;
+                }, o, nullptr);
+            };
+            g_signal_connect(g_ap_rev, "notify::reveal-child", G_CALLBACK(kick), nullptr);
+            g_signal_connect(g_ap_rev, "notify::child-revealed", G_CALLBACK(kick), nullptr);
+        }
+    }
 
     auto* state = new DockState();
     state->dock_box   = dock_box;

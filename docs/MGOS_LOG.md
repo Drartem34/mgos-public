@@ -5,6 +5,44 @@
 
 `## YYYY-MM-DD — коротка назва [#задача]`
 
+## 2026-12-19 — Острів у `osd_hub`: `island_osd.cpp` (mic/caps/bat/shot + пружинна анімація) [#213, agy]
+- Створено бекапи `.pre_island` (`osd_hub.cpp`, `sysui_common.h`, `hyprland.conf`, `blur-layers.conf`).
+- Додано `~/.config/SYSui/src/island_osd.cpp` у `osd_hub.cpp` (`namespace isl`, сокет `~/.config/SYSui/island.sock`, шар `island_osd` з `follow_osd_position`):
+  - **Мікрофон** (`mic` / `mic 0|1`): перевірка `wpctl get-volume @DEFAULT_AUDIO_SOURCE@`; у `hyprland.conf` додано `bindl = , XF86AudioMicMute`.
+  - **Caps Lock** (`caps` / `caps 0|1`): читає `sysui::hypr_request("j/devices")` (`capsLock`) з фолбеком на sysfs `input*::capslock/brightness`; у `hyprland.conf` додано `bindnl = , Caps_Lock`.
+  - **Батарея**: підписка на UPower D-Bus (`PropertiesChanged` на `/org/freedesktop/UPower` і `DisplayDevice`) + резервний sysfs-перевірник раз на 15 с (без polling <5 с, без окремого демона); показує підключення/відключення зарядки й низький заряд (`<=15%`, `<=5%`).
+  - **Скріншот** (`shot`): плашка «Знімок збережено»; у `hyprland.conf` прив'язано до `ALT+F12` і `SHIFT+Print` після `grim` (`~/.local/bin/mgos-screenshot-area` поза дозволеними шляхами запису).
+  - **Пружна анімація** (`spring_tick` на `gtk_widget_add_tick_callback`, ζ≈0.62) розширення/згортання плашки в стилі SYSui (темна/світла тема + `accent_ui()`), плюс `blur-layers.conf` (`match:namespace island_osd`).
+- У `sysui_common.h` додано forward-оголошення `accent_ui()` перед `beta_osd_show()` (інакше збірка `osd_hub` падала).
+- ✅ Перевірено: `Hyprland --verify-config` (`config ok`), `hyprctl reload` (`ok`), `build.sh osd_hub --restart` без помилок (PID 81031), живі команди через `island.sock` (`mic`, `caps`, `bat`, `shot`) та `grim`-скріншоти `/tmp/island_{mic,shot,bat,caps}.png` — усі 4 плашки рендеряться коректно. 🟡 Фізичні натискання `XF86AudioMicMute`/`Caps_Lock` та реальне підключення/відключення зарядного пристрою не тестувались; `mgos-screenshot-area` (`Super+Shift+S`) не змінювався (поза дозволеними шляхами); git/sync не виконувались.
+
+## 2026-12-19 — Острів: збірка/перевірка `kosd.c` + mgOS-версія `mgos-kosd` [#212, agy]
+- Етап 1 (kiosk, `~/.config/hyprland/kioskOS/osd/`): створено бекап `kosd.c.bak2`, згенеровано `wlr-layer-shell.{c,h}` і `xdg-shell.{c,h}` через `wayland-scanner`, зібрано `kosd.new` без попереджень (`kosd` не чіпався). Зібрано `kosd_test` (`-fsanitize=address,undefined`) і прогнано у `kosd_test.png` (усі 13 плашок рендеряться коректно: vol, trk, mic, bat, caps, shot, show). Сесія — mgOS (`hyprctl monitors`), тому `kosd.new` не запускався.
+- Етап 2 (mgOS, `SYSui/src/mgosd/mgos-kosd.c`, `mgos-trk.h`): додано `K_SHOT` (`shot` з `cam_icon` і «Знімок збережено»), дію `show` у `do_trk()`, виправлено 2 попередження `-Wmisleading-indentation`. `mic`/`caps`/`bat`/`wl_seat` (hover/клік/колесо), акцент `acc_rgb` і радіус/висота mgOS (`R=16`, `H=44`) уже були в `mgos-kosd.c`.
+- ✅ Перевірено: `make -C ~/.config/SYSui/src/mgosd` без попереджень; живий запуск у mgOS-сесії (`mgos-kosd shot`, `caps 1`, `bat 85 1`, `mic show`) — усі з `rc=0`. 🟡 Інтерактивний hover/клік/колесо мишею та візуал оком на скріншоті mgOS не перевірялись; git/sync не виконувались (за правилами робить Claude).
+
+## 2026-12-16 — Rime (етап 3/3): рев'ю agy, ізоляція, OSD до клавіш, енергія [#204, claude]
+- Знайдено й виправлено: `rime.conf` F4 → `~/.config/hypr/scripts/toggle-mode.sh` (пробій ізоляції, прибрано); OSD взагалі не викликався клавішами (тепер vol/mute/bri → `rime-osd vol|bri`, демон on-demand + клієнт через `state/osd.sock`, захист від подвійного activate); `rime-wallpaper.sh` мав `pkill -x awww-daemon` (глобальний, прибрано); `sysui_common.h` (копія Rime) — постійний 30-с malloc_trim-таймер прибрано; від'ємні margin в OSD давали Gtk-WARNING/ризик підскоку → GtkFixed; CSS прогресбару ізольовано класом.
+- 🟡 topbar/dock (копії mgOS, 1767+3722 рядків) мають polling (win_poll 80 мс, 2 с, 10 с, 60 с) і шляхи `~/.config/SYSui` (cards_osd, cc.sock) — у Rime НЕ збираються/не запускаються (build.sh за замовч. лише rime_osd). Запис етапу 2 «без polling-таймерів» — неточний.
+- ✅ Енергія (20 с спокою, voluntary ctxt switches): rime-osd 10, 0 CPU, RSS 64 МБ; mgOS topbar 270–422, dock 1288–1293. Докази: `~/.config/rime/state/test/{energy.txt,osd_*.png}`.
+- ✅ Ізоляція: md5 21979 файлів SYSui/hyprland/hypr/kiosk/configs до/після — змінився лише runtime `SYSui/data/runner_usage.txt` (пише живий mgOS, не Rime).
+- 🟡 Візуал: OSD чорна плашка з вигинами, виїзд з-за краю (скрін), але порівняння з живим kiosk-OSD не робилось (kiosk не запущено). ❌ Живий вхід у SDDM-сесію Rime і `install_rime.sh` (sudo) не перевірено.
+- Нове: `~/.config/rime/sync_rime.sh`, `SYSui/md5_guard.sh`, `SYSui/test_osd.sh`; README оновлено.
+
+## 2026-12-16 — Rime (етап 2/3): чорні панелі topbar, dock, OSD без блюру [#203, agy]
+- Форк потрібних джерел SYSui у `~/.config/rime/SYSui/src/` (`sysui_common.h`, `topbar.cpp`, `clock_popover.h`, `dock.cpp`, `rime_osd.cpp`, `haptic.h`, `shot_hook.h`) та дзеркало в `recovery/rime/SYSui/`. Окремий `build.sh` збирає `rime-topbar`, `rime-dock`, `rime-osd` у `~/.config/rime/bin/`.
+- Ізоляція: `gtk_layer_set_namespace` = `rime-topbar`, `rime-dock`, `rime-osd`, `rime-clock-popover`; сокети/стан у `~/.config/rime/state/`; налаштування `~/.config/rime/settings.json`; гарда `RIME=1 || RIME_TEST=1` (`rime_guard_or_exit`); без `pkill`/`pgrep` по mgOS-процесах і без записів у `~/.config/megumin-os`.
+- Стиль і виїзд з-за краю: суцільний чорний `#000000`, без блюру/напівпрозорості/`bb::underlay`/островків; у `rime-dock` і `rime-osd` вигини по кутах біля краю (`rime_draw_edge_plate` за геометрією `kosd.c`/`knet.c`), магніфікація/genie/cards вимкнені; 1px тригер-смужка в `input_region` без polling-таймерів, фіксована висота шару й `exclusive_zone=-1`; відкриття `rime_spring` (ζ=0.85, 380 мс), закриття `rime_ease_io` (260 мс), 0 перемальовувань у спокої.
+- ✅ Перевірено (`RIME_TEST=1` у поточній сесії): `rime-topbar` без `RIME`/`RIME_TEST` -> exit 1; 4 `grim`-скріни (`/tmp/rime_203_shots/1_before.png`, `2_mid.png`, `3_open.png`, `4_hiding.png`); `hyprctl layers` показує `rime-topbar`, `rime-dock` (без blur); CPU у спокої (`top -b -n2 -d1`): `rime-topbar` 0.0–2.0%, `rime-dock` 0.0–1.0%, `rime-osd` 0.0%; усі тестові `rime-*` завершено, mgOS `topbar` (69638) і `osd_hub` (1403) живі (mgOS `dock` 143281→185258 через зовнішній ребілд `~/.config/SYSui/src/dock.cpp`, не цим воркером).
+- 🟡 НЕ перевірено: інтерактивне наведення курсора наживо в окремій Rime-сесії SDDM (тестувалось через сокети `show`/`hide` у поточній сесії).
+
+## 2026-12-16 — Rime (етап 1/3): каркас SDDM-сесії без панелей [#201, agy]
+- Живі файли в `~/.config/rime/` (`hyprland/rime.conf`, `hyprland/touchpad.conf`, `bin/rime-session`, `bin/rime-wallpaper.sh`, `settings.json`, `SYSui/`, `state/`) і дзеркало в `recovery/rime/` (`README.md`, `rime.desktop`, `install_rime.sh`, `session/rime-session`, `files/...`).
+- `rime.conf`: база `kiosk.conf` (`blur { enabled = false }`, `shadow { enabled = false }`, `rounding = 6`, `vfr = true`, `no_hardware_cursors = 0`, без `layerrule blur`) + клавіші mgOS, розкладка `us,ua`, жести тачпада (ізольований `touchpad.conf`), автозапуск лише `dunst`, polkit, `cliphist` та простих статичних шпалер `rime-wallpaper.sh` (без відео/`pixel_wallpaper`).
+- `rime-session`: `RIME=1` + `powerprofilesctl launch --profile power-saver -- Hyprland -c ~/.config/rime/hyprland/rime.conf` без `kioskos-mode` і без глобальних змін GTK/gsettings.
+- ✅ Перевірено: `Hyprland --verify-config -c ~/.config/rime/hyprland/rime.conf` (`config ok`); `bash -n` (`rime-session`, `rime-wallpaper.sh`, `install_rime.sh`); `grep` (немає `blur=true`/`layerrule blur`/чужих `source`); `rime-wallpaper.sh` блокує запуск поза Rime; `md5sum` файлів `~/.config/SYSui`, `~/.config/hyprland`, `~/.config/hypr` до/після ідентичний (`MD5_IDENTICAL`).
+- 🟡 НЕ перевірено: живий вхід через SDDM (`sudo recovery/rime/install_rime.sh` має виконати Claude або власник).
+
 ## 2026-12-10 — mgOS Beta-OSD: `mgos-kosd trk next|prev|toggle` — плашка музики [#152, claude]
 - `SYSui/src/mgosd/mgos-trk.h` (новий, порт з kiosk kosd.c; kosd.c не чіпав): playerctl без shell, allowlist музичних плеєрів (spotify, mpd, mpv, vlc, rhythmbox, strawberry… браузери відсіяні), вибір того що грає, TrueType-растеризатор тексту «назва — виконавець». `mgos-kosd.c`: kind K_TRK, значки ⏭/⏮/⏯ (sd_tri), поверхня 364 px (тіло треку 340, vol/bri 260 по центру), старий стиль/анімація лишилися. Світла/темна тема — через gsettings. Beta вимкнено (settings.json osd_beta≠true) → `trk` викликає media.sh (стара плашка osd_hub, без dunst).
 - Виправлено порядок сокета: bind → sendto (при EADDRINUSE), сокет перестворюється на кожну спробу (SO_PASSCRED autobind→EINVAL не повертається).
@@ -511,3 +549,26 @@
 ## 2026-12-15 · #199 раунд 6 [Claude-диспетчер] 🟡
 - Воркер: кнопки панелі не клікались через CLAIM-жест 'inside' на ap_panel → прибрано (Play/Pause ✅ наживо; решта кнопок не тестована).
 - Власник: прибрати hover-попап зі списком вікон. Воркер не встиг → я закоментував winpop_attach(btn) у dock.cpp:1075 (функції лишились, мертвий код). Бекап scratch/dock.cpp.pre_nopop. Dock перезібрано/перезапущено, 1 процес. 🟡 hover наживо не перевірено мною.
+
+## 2026-12-16 · dock: запечений блюр лишався розміру розкритої панелі [Claude] 🟡
+- Причина: вікно доку тепер сталої висоти 460 → area bb::underlay не отримує "resize" при рості/закритті панелі дій → блюр не перемальовувався. Фікс (dock.cpp після bb::underlay): на notify::reveal-child / child-revealed g_ap_rev — queue_draw area щокадру 800 мс (tick-callback саморемовний, у спокої 0).
+- ✅ збірка, dock перезапущено, 1 процес. 🟡 наживо відкриття→закриття панелі не перевірено (скрін власника /images/5.png — баг до фіксу).
+
+## 2026-12-16 · Rime: чорний фон і без віджетів [Claude] 🟡
+- Причина шпалер: settings.json "wallpaper" був порожній, а ~/.cache/ignis/last_wallpaper.txt = mp4 (скрипт їх відкидає) → лишався чорний swaybg. Фікс: у ~/.config/rime/settings.json wallpaper=~/Pictures/wallpapers/14-Sonoma-Horizon.png. ✅ наживо: awww-daemon, шар wallpaper, grim показує картинку.
+- Віджети: topbar/dock у Rime свідомо НЕ підключені (README). Пробний запуск rime-topbar/rime-dock у живій Rime: шари створюються (30px/669x179), але на скрінах нічого не видно, у топбарі Gtk-WARNING (CSS "Junk at end of value for color", GtkCenterBox min 30), Gdk size.width>0. Вимкнено назад (pkill). ❌ панелі в Rime не працюють — треба окрема задача (адаптація без polling).
+
+## 2026-12-16 · Rime: topbar і dock підключено [Claude] ✅/🟡
+- Вони й раніше працювали, просто висувні (ховаються, показуються від краю екрана) — тому «не було видно». Додано exec-once rime-topbar/rime-dock у ~/.config/rime/hyprland/rime.conf. ✅ наживо: курсор на верх → топбар (стіл, годинник, гучність, батарея), на низ → док. 🟡 після перезаходу в Rime автозапуск не перевірено; енергоспоживання (polling 80мс/2с з README) у спокої не заміряно повторно.
+
+## 2026-12-19 · Острів mgOS: єдина чорна плашка зверху (mgos-kosd) [Claude] ✅/🟡
+- Помилка: agy зробив окрему бульбашку island_osd у osd_hub — прибрано (бекап osd_hub.cpp.pre_rm_isl, файл island_osd.cpp лишився невикористаним).
+- Тепер vol/bri/mic/caps/shot/трек — через ~/.local/bin/mgos-island(-vb) → mgos-kosd (чорний острів зверху). Бінди в hypr/hyprland.conf (бекап .pre_rewire). mgos-island був без +x (mic/caps не працювали) — виправлено.
+- ✅ наживо: bri та mic показані зверху (скріни). 🟡 не перевірено: caps, shot, bat-подія при підключенні зарядки, миша; нижні vol/bri бульбашки в osd_hub лишились, але не викликаються.
+
+## 2026-12-19 · Острів mgOS: батарея-подія через чорний острів [Claude] ✅/🟡
+- island_osd.cpp перероблено: окрема бульбашка не створюється (бекап island_osd.cpp.pill_backup), лишився спостерігач UPower (підключ./відключ./низький заряд) → викликає mgos-island bat → чорний острів зверху. mgos-island: додано case shot (його не було).
+- ✅ наживо: bat, shot (скріни). 🟡 справжнє підключення зарядки, caps, vol, миша — не перевірено.
+
+## 2026-12-19 · mgos-kosd: акцент передається живому екземпляру [Claude] ✅
+- Причина: акцент (#rrggbb) діяв лише для першого запуску; повторні виклики (яскравість після гучності) йшли у живий екземпляр без кольору → не було акценту. Фікс: акцент додається в сокет-повідомлення (бекап mgos-kosd.c.pre_acc). ✅ наживо: яскравість із синім акцентом після гучності. 🟡 текстові плашки (caps/shot) акценту не мають.

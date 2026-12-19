@@ -49,7 +49,8 @@ static void pick_player(char *out, size_t sz) {
             char st[32]; char *s[] = {"playerctl", "-p", name, "status", NULL}; run_read(s, st, sizeof st);
             if (!strncmp(st, "Playing", 7) && (!best[0] || !strncmp(name, "spotify", 7))) memcpy(best, name, n + 1);
         }
-        if (!e) break; p = e + 1;
+        if (!e) break;
+        p = e + 1;
     }
     snprintf(out, sz, "%s", best[0] ? best : any);
 }
@@ -58,21 +59,24 @@ static void read_meta(const char *pl, char *out, size_t sz) {      // "назв�
     run_read(a, out, sz);
     char *nl = strchr(out, '\n'); if (nl) *nl = 0;
 }
-// виконує дію, чекає оновлення метаданих і формує txt = "назва — виконавець"; icon: 0 next, 1 prev, 2 toggle
+// виконує дію, чекає оновлення метаданих і формує txt = "назва — виконавець"; icon: 0 next, 1 prev, 2 toggle/show
 static int do_trk(const char *act, int *icon, char *txt, size_t sz) {
-    *icon = !strcmp(act, "next") ? 0 : !strcmp(act, "prev") ? 1 : !strcmp(act, "toggle") ? 2 : -1;
+    int show = !strcmp(act, "show");
+    *icon = !strcmp(act, "next") ? 0 : !strcmp(act, "prev") ? 1 : (!strcmp(act, "toggle") || show) ? 2 : -1;
     if (*icon < 0) return -1;
     char pl[128], before[256], cur[256];
     pick_player(pl, sizeof pl);
     if (!pl[0]) return -1;                                              // немає музичного плеєра — плашки не буде
     read_meta(pl, before, sizeof before);
-    char *nx[] = {"playerctl", "-p", pl, "next", NULL}, *pv[] = {"playerctl", "-p", pl, "previous", NULL}, *tg[] = {"playerctl", "-p", pl, "play-pause", NULL};
-    run_wait(*icon == 0 ? nx : *icon == 1 ? pv : tg);
-    memcpy(cur, before, sizeof cur);
-    if (*icon < 2) for (int i = 0; i < 5; i++) {                         // плеєр міняє трек не миттєво
-        usleep(80000); read_meta(pl, cur, sizeof cur);
-        if (cur[0] && strcmp(cur, before)) break;
-    }
+    if (!show) {
+        char *nx[] = {"playerctl", "-p", pl, "next", NULL}, *pv[] = {"playerctl", "-p", pl, "previous", NULL}, *tg[] = {"playerctl", "-p", pl, "play-pause", NULL};
+        run_wait(*icon == 0 ? nx : *icon == 1 ? pv : tg);
+        memcpy(cur, before, sizeof cur);
+        if (*icon < 2) for (int i = 0; i < 5; i++) {                     // плеєр міняє трек не миттєво
+            usleep(80000); read_meta(pl, cur, sizeof cur);
+            if (cur[0] && strcmp(cur, before)) break;
+        }
+    } else memcpy(cur, before, sizeof cur);
     char *tab = strchr(cur, '\t'), *art = ""; if (tab) { *tab = 0; art = tab + 1; }
     if (!cur[0] && !art[0]) return -1;
     if (art[0] && cur[0]) snprintf(txt, sz, "%.110s \xE2\x80\x94 %.110s", cur, art);
@@ -293,7 +297,7 @@ static void render_text(const char *txt) {
         while (k > 0 && cp[k - 1] == ' ') k--;
         n = k; if (n < 200) { cp[n] = dots ? '.' : 0x2026; gi[n] = eg; adv[n] = ew / (dots ? 3 : 1); n++; if (dots) { for (int j = 0; j < 2 && n < 200; j++) { cp[n] = '.'; gi[n] = eg; adv[n] = adv[n - 1]; n++; } } }
     }
-    float x = 1.0f; const float id[6] = { 1, 0, 0, 1, 0, 0 };
+    float x = txt_center && tot < TW - 2 ? (TW - tot) / 2 : 1.0f; const float id[6] = { 1, 0, 0, 1, 0, 0 };   // txt_center — визначає включач
     for (int i = 0; i < n; i++) {
         gnp = gnc = 0;
         if (cp[i] != ' ' && load_glyph(&F, gi[i], id, 0) == 0) raster_glyph(sc, x, base);

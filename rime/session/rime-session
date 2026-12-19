@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  rime-session — запуск економної сесії Hyprland «Rime» (mgOS Rime)
+#  (SDDM → «Rime» або з TTY: rime-session)
+#
+#  Економія діє ЛИШЕ поки ця сесія працює:
+#   • power-saver тримається через «powerprofilesctl launch» — при виході/падінні
+#     power-profiles-daemon сам повертає попередній профіль;
+#   • RIME=1 — скрипти/панелі Rime перевіряють цю змінну;
+#   • GTK-тему, gsettings, localsearch і налаштування mgOS/kiosk не змінює.
+# ============================================================================
+export RIME=1
+CONF="$HOME/.config/rime/hyprland/rime.conf"
+
+if [ ! -f "$CONF" ]; then
+    echo "rime-session: не знайдено конфіг $CONF" >&2
+    exit 1
+fi
+
+if command -v powerprofilesctl >/dev/null 2>&1 && systemctl is-active -q power-profiles-daemon; then
+    powerprofilesctl launch --profile power-saver --reason "mgOS Rime" -- Hyprland -c "$CONF" "$@"
+    rc=$?
+else
+    Hyprland -c "$CONF" "$@"
+    rc=$?
+fi
+
+exit $rc

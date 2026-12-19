@@ -1,29 +1,29 @@
 [colors]
 ansi = [
-    "#0a0a19",
-    "#847C90",
-    "#7C8293",
-    "#9894A6",
-    "#B4B4CF",
-    "#BEC3DC",
-    "#CBD3EB",
-    "#c1c1c5",
+    "#100709",
+    "#910926",
+    "#AD0327",
+    "#916470",
+    "#917B82",
+    "#989596",
+    "#B3B3B3",
+    "#c3c1c1",
 ]
-background = "#0a0a19"
+background = "#100709"
 brights = [
-    "#59596e",
-    "#847C90",
-    "#7C8293",
-    "#9894A6",
-    "#B4B4CF",
-    "#BEC3DC",
-    "#CBD3EB",
-    "#c1c1c5",
+    "#69565c",
+    "#910926",
+    "#AD0327",
+    "#916470",
+    "#917B82",
+    "#989596",
+    "#B3B3B3",
+    "#c3c1c1",
 ]
-cursor_bg = "#c1c1c5"
-cursor_border = "#c1c1c5"
-cursor_fg = "#0a0a19"
-foreground = "#c1c1c5"
-selection_bg = "#B4B4CF"
-selection_fg = "#0a0a19"
+cursor_bg = "#c3c1c1"
+cursor_border = "#c3c1c1"
+cursor_fg = "#100709"
+foreground = "#c3c1c1"
+selection_bg = "#917B82"
+selection_fg = "#100709"
 

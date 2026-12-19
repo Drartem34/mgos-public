@@ -3,27 +3,27 @@
 wallpaper="/home/doki/.cache/ignis/sddm_frame.png"
 
 # Special
-background='#0a0a19'
-foreground='#c1c1c5'
-cursor='#c1c1c5'
+background='#100709'
+foreground='#c3c1c1'
+cursor='#c3c1c1'
 
 # Colors
-color0='#0a0a19'
-color1='#847C90'
-color2='#7C8293'
-color3='#9894A6'
-color4='#B4B4CF'
-color5='#BEC3DC'
-color6='#CBD3EB'
-color7='#c1c1c5'
-color8='#59596e'
-color9='#847C90'
-color10='#7C8293'
-color11='#9894A6'
-color12='#B4B4CF'
-color13='#BEC3DC'
-color14='#CBD3EB'
-color15='#c1c1c5'
+color0='#100709'
+color1='#910926'
+color2='#AD0327'
+color3='#916470'
+color4='#917B82'
+color5='#989596'
+color6='#B3B3B3'
+color7='#c3c1c1'
+color8='#69565c'
+color9='#910926'
+color10='#AD0327'
+color11='#916470'
+color12='#917B82'
+color13='#989596'
+color14='#B3B3B3'
+color15='#c3c1c1'
 
 # FZF colors
 export FZF_DEFAULT_OPTS="

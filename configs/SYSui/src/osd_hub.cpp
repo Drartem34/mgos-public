@@ -52,12 +52,16 @@ namespace ntf {
 namespace mus {
 #include "osd.cpp"
 }
+namespace isl {
+#include "island_osd.cpp"
+}
 
 static void hub_activate(GtkApplication* app, gpointer) {
     vol::activate(app, nullptr);
     bri::activate(app, nullptr);
     ntf::activate(app, nullptr);
     mus::activate(app, nullptr);
+    isl::activate(app, nullptr);
 }
 
 int main(int argc, char** argv) {

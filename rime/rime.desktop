@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Rime
+Comment=mgOS Rime — економний режим з функціоналом mgOS
+Exec=/usr/local/bin/rime-session
+Type=Application
+DesktopNames=Hyprland

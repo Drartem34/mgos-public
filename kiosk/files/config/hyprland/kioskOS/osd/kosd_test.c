@@ -34,20 +34,28 @@ static void write_png(const char *path, const uint8_t *rgb, int w, int h) {
 
 int main(int argc, char **argv) {
     const char *out = argc > 1 ? argv[1] : "kosd_test.png";
-    struct { int kind, pct; const char *txt; float s; } cs[] = {
-        { K_VOL, 60, NULL, 1.0f },
-        { K_TRK, 0, "Підйом — Океан Ельзи", 1.0f },
-        { K_TRK, 1, "Bohemian Rhapsody \xE2\x80\x94 Queen", 1.0f },
-        { K_TRK, 2, "Дуже довга назва композиції, що точно не вміститься в плашку \xE2\x80\x94 Виконавець з довгим іменем", 1.0f },
-        { K_TRK, 0, "Їжак і йод — Щука Ґ", 0.7f },
+    struct { int kind, pct, m; const char *txt; float s; int art; } cs[] = {
+        { K_VOL, 60, 0, NULL, 1.0f, 0 },
+        { K_TRK, 0, 0, "Підйом — Океан Ельзи", 1.0f, 1 },
+        { K_TRK, 1, 0, "Bohemian Rhapsody \xE2\x80\x94 Queen", 1.0f, 0 },
+        { K_TRK, 2, 0, "Дуже довга назва композиції, що точно не вміститься в плашку \xE2\x80\x94 Виконавець з довгим іменем", 1.0f, 1 },
+        { K_TRK, 0, 0, "Їжак і йод — Щука Ґ", 0.7f, 0 },
+        { K_MIC, 70, 0, NULL, 1.0f, 0 },                            // мікрофон
+        { K_MIC, 70, 1, NULL, 1.0f, 0 },                            // мікрофон вимкнено (перекреслений)
+        { K_BAT, 85, 1, NULL, 1.0f, 0 },                            // батарея заряджається (зелена доріжка, блискавка)
+        { K_BAT, 15, 0, NULL, 1.0f, 0 },                            // батарея ≤20 % (червона)
+        { K_CAPS, 1, 0, "Caps Lock увімкнено", 1.0f, 0 },
+        { K_SHOT, 0, 0, "Знімок збережено", 1.0f, 1 },              // мініатюра знімка
+        { K_SHOT, 0, 0, "Знімок збережено", 1.0f, 0 },              // без мініатюри — значок камери
+        { K_MODE, 2, 0, "Режим: Продуктивний", 1.0f, 0 },
     };
     int n = sizeof cs / sizeof *cs, S = 3, OW = W * S, OH = H * n * S;
     uint8_t *img = malloc((size_t)OW * OH * 3); static uint32_t px[W * H];
     for (int i = 0; i < n; i++) {
-        if (cs[i].txt) render_text(cs[i].txt);
-        art_ok = i == 1 || i == 3;                                  // імітація обкладинки: градієнт з «колом» (випадки 1 і 3)
+        if (cs[i].txt) { txt_center = cs[i].kind != K_TRK; render_text(cs[i].txt); }
+        art_ok = cs[i].art;                                         // імітація обкладинки/мініатюри: градієнт з «колом»
         for (int y = 0; y < AS; y++) for (int x = 0; x < AS; x++) { uint8_t *q = art_px + (y * AS + x) * 3; q[0] = 40 + x * 7; q[1] = 200 - y * 6; q[2] = ((x - 14) * (x - 14) + (y - 14) * (y - 14) < 60) ? 240 : 90; }
-        draw(px, cs[i].kind, cs[i].pct, 0, cs[i].s);
+        draw(px, cs[i].kind, cs[i].pct, cs[i].m, cs[i].s);
         for (int y = 0; y < H * S; y++) for (int x = 0; x < W * S; x++) {
             uint32_t p = px[(y / S) * W + x / S], al = p >> 24; int bg = 90 + (x / 16 + y / 16) % 2 * 10;   // «шахівка» як фон
             uint8_t *o = img + ((size_t)(i * H * S + y) * OW + x) * 3;
