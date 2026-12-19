@@ -2,8 +2,8 @@
 (
     border_width: 2,
     margin: [4, 4],
-    default_border_color: "#100709",
-    floating_border_color: "#B3B3B3",
-    focused_border_color: "#c3c1c1",
-    background_color: "#100709",
+    default_border_color: "#2b4455",
+    floating_border_color: "#E5D9EE",
+    focused_border_color: "#cad0d4",
+    background_color: "#2b4455",
 )

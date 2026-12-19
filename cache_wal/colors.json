@@ -1,29 +1,29 @@
 {
-    "checksum": "1de7d558447aee7659a2b36ac029e85b",
+    "checksum": "1cfc7bca7f67f9d1d6929e728151f615",
     "wallpaper": "/home/doki/.cache/ignis/sddm_frame.png",
     "alpha": "100",
 
     "special": {
-        "background": "#100709",
-        "foreground": "#c3c1c1",
-        "cursor": "#c3c1c1"
+        "background": "#2b4455",
+        "foreground": "#cad0d4",
+        "cursor": "#cad0d4"
     },
     "colors": {
-        "color0": "#100709",
-        "color1": "#910926",
-        "color2": "#AD0327",
-        "color3": "#916470",
-        "color4": "#917B82",
-        "color5": "#989596",
-        "color6": "#B3B3B3",
-        "color7": "#c3c1c1",
-        "color8": "#69565c",
-        "color9": "#910926",
-        "color10": "#AD0327",
-        "color11": "#916470",
-        "color12": "#917B82",
-        "color13": "#989596",
-        "color14": "#B3B3B3",
-        "color15": "#c3c1c1"
+        "color0": "#2b4455",
+        "color1": "#76E2FC",
+        "color2": "#95A5BC",
+        "color3": "#99B3D0",
+        "color4": "#98D8F8",
+        "color5": "#B3E7FC",
+        "color6": "#E5D9EE",
+        "color7": "#cad0d4",
+        "color8": "#76848e",
+        "color9": "#76E2FC",
+        "color10": "#95A5BC",
+        "color11": "#99B3D0",
+        "color12": "#98D8F8",
+        "color13": "#B3E7FC",
+        "color14": "#E5D9EE",
+        "color15": "#cad0d4"
     }
 }

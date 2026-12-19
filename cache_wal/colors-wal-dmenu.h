@@ -1,6 +1,6 @@
 static const char *colors[SchemeLast][2] = {
 	/*     fg         bg       */
-	[SchemeNorm] = { "#c3c1c1", "#100709" },
-	[SchemeSel] = { "#c3c1c1", "#910926" },
-	[SchemeOut] = { "#c3c1c1", "#B3B3B3" },
+	[SchemeNorm] = { "#cad0d4", "#2b4455" },
+	[SchemeSel] = { "#cad0d4", "#76E2FC" },
+	[SchemeOut] = { "#cad0d4", "#E5D9EE" },
 };

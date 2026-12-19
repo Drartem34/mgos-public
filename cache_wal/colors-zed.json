@@ -7,96 +7,96 @@
             "name": "pywal",
             "appearance": "dark",
             "style": {
-                "background": "#10070990",
-                "editor.background": "#10070990",
-                "editor.foreground": "#c3c1c1",
-                "text": "#c3c1c1",
-                "text.muted": "#c3c1c170",
-                "text.ignored": "#c3c1c140",
-                "text.placeholder": "#c3c1c150",
-                "ignored": "#c3c1c130",
-                "element.hover": "#c3c1c130",
-                "ghost_element.hover": "#91092630",
-                "ghost_element.selected": "#91092630",
-                "ghost_element.active": "#91092660",
-                "border": "#100709",
-                "editor.highlighted_line.background": "#91092610",
-                "editor.active_line.background": "#91092610",
-                "panel.background": "#10070990",
-                "title_bar.background": "#10070990",
-                "title_bar.inactive_background": "#10070990",
-                "status_bar.background": "#10070990",
-                "drop_target.background": "#10070990",
-                "elevated_surface.background": "#100709",
-                "toolbar.background": "#10070990",
-                "tab_bar.background": "#10070990",
-                "tab.inactive_background": "#10070990",
-                "tab.active_background": "#91092630",
+                "background": "#2b445590",
+                "editor.background": "#2b445590",
+                "editor.foreground": "#cad0d4",
+                "text": "#cad0d4",
+                "text.muted": "#cad0d470",
+                "text.ignored": "#cad0d440",
+                "text.placeholder": "#cad0d450",
+                "ignored": "#cad0d430",
+                "element.hover": "#cad0d430",
+                "ghost_element.hover": "#76E2FC30",
+                "ghost_element.selected": "#76E2FC30",
+                "ghost_element.active": "#76E2FC60",
+                "border": "#2b4455",
+                "editor.highlighted_line.background": "#76E2FC10",
+                "editor.active_line.background": "#76E2FC10",
+                "panel.background": "#2b445590",
+                "title_bar.background": "#2b445590",
+                "title_bar.inactive_background": "#2b445590",
+                "status_bar.background": "#2b445590",
+                "drop_target.background": "#2b445590",
+                "elevated_surface.background": "#2b4455",
+                "toolbar.background": "#2b445590",
+                "tab_bar.background": "#2b445590",
+                "tab.inactive_background": "#2b445590",
+                "tab.active_background": "#76E2FC30",
                 "scrollbar.track.background": "transparent",
-                "scrollbar.track.border": "#100709",
-                "scrollbar.thumb.background": "#910926",
-                "editor.gutter.background": "#10070990",
-                "terminal.background": "#10070910",
-                "terminal.foreground": "#c3c1c1",
-                "terminal.dim_foreground": "#c3c1c1",
-                "terminal.bright_foreground": "#c3c1c1",
-                "terminal.ansi.black": "#100709",
-                "terminal.ansi.red": "#910926",
-                "terminal.ansi.green": "#AD0327",
-                "terminal.ansi.yellow": "#916470",
-                "terminal.ansi.blue": "#917B82",
-                "terminal.ansi.magenta": "#989596",
-                "terminal.ansi.cyan": "#B3B3B3",
-                "terminal.ansi.white": "#c3c1c1",
-                "terminal.ansi.bright_black": "#69565c",
-                "terminal.ansi.bright_red": "#910926",
-                "terminal.ansi.bright_green": "#AD0327",
-                "terminal.ansi.bright_yellow": "#916470",
-                "terminal.ansi.bright_blue": "#917B82",
-                "terminal.ansi.bright_magenta": "#989596",
-                "terminal.ansi.bright_cyan": "#B3B3B3",
-                "terminal.ansi.bright_white": "#c3c1c1",
-                "modified": "#910926",
+                "scrollbar.track.border": "#2b4455",
+                "scrollbar.thumb.background": "#76E2FC",
+                "editor.gutter.background": "#2b445590",
+                "terminal.background": "#2b445510",
+                "terminal.foreground": "#cad0d4",
+                "terminal.dim_foreground": "#cad0d4",
+                "terminal.bright_foreground": "#cad0d4",
+                "terminal.ansi.black": "#2b4455",
+                "terminal.ansi.red": "#76E2FC",
+                "terminal.ansi.green": "#95A5BC",
+                "terminal.ansi.yellow": "#99B3D0",
+                "terminal.ansi.blue": "#98D8F8",
+                "terminal.ansi.magenta": "#B3E7FC",
+                "terminal.ansi.cyan": "#E5D9EE",
+                "terminal.ansi.white": "#cad0d4",
+                "terminal.ansi.bright_black": "#76848e",
+                "terminal.ansi.bright_red": "#76E2FC",
+                "terminal.ansi.bright_green": "#95A5BC",
+                "terminal.ansi.bright_yellow": "#99B3D0",
+                "terminal.ansi.bright_blue": "#98D8F8",
+                "terminal.ansi.bright_magenta": "#B3E7FC",
+                "terminal.ansi.bright_cyan": "#E5D9EE",
+                "terminal.ansi.bright_white": "#cad0d4",
+                "modified": "#76E2FC",
                 "syntax": {
                     "attribute": {
-                        "color": "#910926"
+                        "color": "#76E2FC"
                     },
                     "boolean": {
-                      "color": "#AD0327"
+                      "color": "#95A5BC"
                     },
                     "comment": {
-                      "color": "#69565c"
+                      "color": "#76848e"
                     },
                     "comment.doc": {
-                      "color": "#69565c"
+                      "color": "#76848e"
                     },
                     "constant": {
-                      "color": "#AD0327"
+                      "color": "#95A5BC"
                     },
                     "function": {
-                      "color": "#B3B3B3"
+                      "color": "#E5D9EE"
                     },
                     "keyword": {
-                      "color": "#917B82"
+                      "color": "#98D8F8"
                     },
                     "number": {
-                      "color": "#989596"
+                      "color": "#B3E7FC"
                     },
                     "operator": {
-                      "color": "#917B82"
+                      "color": "#98D8F8"
                     },
                     "string": {
-                      "color": "#910926"
+                      "color": "#76E2FC"
                     },
                     "variable": {
-                      "color": "#AD0327"
+                      "color": "#95A5BC"
                     }
                 },
                 "players": [
                   {
-                    "cursor": "#910926",
-                    "background": "#100709",
-                    "selection": "#91092630"
+                    "cursor": "#76E2FC",
+                    "background": "#2b4455",
+                    "selection": "#76E2FC30"
                   }
                 ]
             }
