@@ -346,6 +346,7 @@ static GtkWidget* g_power_box = nullptr;
 // Живе в топбарі (він і так слухає події Hyprland) — без окремого процесу; у кіоску топбара немає.
 static std::map<std::string, int> g_eco_overlays;   // namespace → скільки шарів відкрито
 static bool g_eco_fs = false;
+static int  g_eco_applied_key = -1;
 static int  g_eco_applied = -1;                      // що ми востаннє поставили в Hyprland (-1 — невідомо)
 
 static bool eco_is_overlay(const std::string& ns) {
@@ -426,11 +427,15 @@ static void eco_blur_apply() {
     bool overlay = false;
     for (auto& [ns, n] : g_eco_overlays) if (n > 0) { overlay = true; break; }
     (void)overlay;
-    bool want = st.hyprland_blur && !st.eco_effects && st.liquid_glass == "off";   // у режимі скла блюру нема
-    if ((int)want == g_eco_applied) return;
+    bool want = st.hyprland_blur && !st.eco_effects;      // «ефекти вікон увімкнені» → вікна напівпрозорі
+    bool blur_on = want && st.liquid_glass == "off";       // у режимі скла запечений блюр Hyprland ВИМКНЕНИЙ: він закриває прохід скла mgos-glass під вікнами (liquid-glass.conf: enabled=false)
+    int key = (want ? 2 : 0) | (blur_on ? 1 : 0);
+    if (key == g_eco_applied_key) return;
+    g_eco_applied_key = key;
+    bool opaque_changed = ((int)want != g_eco_applied);
     g_eco_applied = want;
-    sysui::hypr_request(std::string("keyword decoration:blur:enabled ") + (want ? "true" : "false"));
-    eco_opaque_all(!want);
+    sysui::hypr_request(std::string("keyword decoration:blur:enabled ") + (blur_on ? "true" : "false"));
+    if (opaque_changed || true) eco_opaque_all(!want);
 }
 
 static void eco_layer_event(const std::string& ns, bool open) {
@@ -453,7 +458,7 @@ static gboolean check_theme(gpointer user_data) {
             g_spawn_async(nullptr, argv, nullptr, G_SPAWN_STDOUT_TO_DEV_NULL, nullptr, nullptr, nullptr, nullptr);
         }
         if (g_power_box) gtk_widget_set_visible(g_power_box, sysui::settings().topbar_power);
-        g_eco_applied = -1;   // перечитати: «Налаштування» могли самі змінити blur:enabled
+        g_eco_applied = -1; g_eco_applied_key = -1;   // перечитати: «Налаштування» могли самі змінити blur:enabled
         eco_blur_apply();
         eco_wallpaper_pause(g_eco_fs);
     }
@@ -1793,7 +1798,7 @@ void listen_hyprland_ipc() {
                     }, a);
                 } else if (line.rfind("configreloaded>>", 0) == 0) {
                     // hyprctl reload повертає blur:enabled із конфігу — ставимо наш стан знову
-                    g_idle_add([](gpointer) -> gboolean { g_eco_applied = -1; eco_blur_apply(); return G_SOURCE_REMOVE; }, nullptr);
+                    g_idle_add([](gpointer) -> gboolean { g_eco_applied = -1; g_eco_applied_key = -1; eco_blur_apply(); return G_SOURCE_REMOVE; }, nullptr);
                 } else if (line.find("activelayout>>") == 0) {
                     g_idle_add([](gpointer) -> gboolean { update_language(nullptr); return G_SOURCE_REMOVE; }, nullptr);
                 }

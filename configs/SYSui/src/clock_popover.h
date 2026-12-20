@@ -1611,6 +1611,23 @@ static void layout_morph() {
     gtk_fixed_move(GTK_FIXED(g_fixed), g_card, g_card_x, g_card_y);
 }
 
+// видима картка → $XDG_RUNTIME_DIR/mgos-plate-clock_popover («x y w h r») для mgos-glass; лише з кадрового tick (у простої 0 роботи)
+static std::string g_plate_last;
+static void plate_export(bool gone) {
+    const char* rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt) return;
+    std::string out; graphene_rect_t r;
+    if (!gone && g_win && g_bg && gtk_widget_compute_bounds(g_bg, g_win, &r) && r.size.width > 3) {
+        char ln[96]; snprintf(ln, sizeof ln, "%d %d %d %d 18\n", (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height);
+        out = ln;
+    }
+    if (out == g_plate_last) return;
+    g_plate_last = out;
+    std::string pp = std::string(rt) + "/mgos-plate-clock_popover", tmp = pp + ".tmp";
+    if (out.empty()) { unlink(pp.c_str()); return; }
+    if (FILE* f = fopen(tmp.c_str(), "w")) { fputs(out.c_str(), f); fclose(f); rename(tmp.c_str(), pp.c_str()); }
+}
+
 static gboolean on_tick(GtkWidget*, GdkFrameClock* fc, gpointer) {
     gint64 now = gdk_frame_clock_get_frame_time(fc);
     if (!g_t0) g_t0 = now;
@@ -1622,6 +1639,7 @@ static gboolean on_tick(GtkWidget*, GdkFrameClock* fc, gpointer) {
         if (want != g_H) { int d = want - g_H; g_H += std::abs(d) <= 2 ? d : (int)std::lround(d * 0.3); }
     }
     layout_morph();
+    plate_export(!g_open && k >= 1);
 
     if (g_open && k >= 0.92 && !g_content_on) {   // вміст проявляється вже наприкінці розростання
         g_content_on = true;

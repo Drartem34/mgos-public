@@ -139,7 +139,11 @@ static void set_real_opacity(bool visible) {
     if (win_addr.empty()) return;
     // прозорість сама по собі лишає «привид» з розмиття й тіні — їх теж прибираємо на час жесту
     std::string a = "dispatch setprop address:" + win_addr;
+    // «opaque» (вікна без прозорості при вимкненому розмитті) перебиває opacity 0 → справжнє вікно просвічувало б під «лійкою»
+    const auto& SS = sysui::settings();
+    bool eco_opaque = !(SS.hyprland_blur && !SS.eco_effects);
     sysui::hypr_request("[[BATCH]]" + a + " no_anim 1;" +
+                        a + (visible ? (eco_opaque ? " opaque 1;" : " opaque unset;") : " opaque 0;") +
                         a + (visible ? " opacity 1.0;" : " opacity 0.0 override;") +
                         a + (visible ? " no_blur 0;" : " no_blur 1;") +
                         a + (visible ? " no_shadow 0" : " no_shadow 1"));

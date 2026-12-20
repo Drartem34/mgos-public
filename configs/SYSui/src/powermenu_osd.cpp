@@ -374,6 +374,7 @@ static void activate(GtkApplication* app, gpointer) {
         gtk_box_append(GTK_BOX(overlay_box), cw);
     }
     gtk_window_set_child(GTK_WINDOW(osd_window), overlay_box);
+    sysui::plate_track(osd_window, card, "powermenu", 20);   // плита для mgos-glass (layer повноекранний)
 
     GtkEventController* key_ctl = gtk_event_controller_key_new();
     g_signal_connect(key_ctl, "key-pressed", G_CALLBACK(on_key_pressed), nullptr);

@@ -18,6 +18,7 @@
 #include <cctype>
 #include <nlohmann/json.hpp>
 #include <thread>
+#include <atomic>
 
 using json = nlohmann::json;
 
@@ -126,27 +127,37 @@ static ClipItem* row_item(GtkListBoxRow* row) {
 }
 
 // ================= МІНІАТЮРИ (у фоні) =================
-struct ThumbJob { std::string id; GtkWidget* pic; };
+// Декодування PNG (1920x1080, ~50 мс кожен) — ЛИШЕ у 2 фонових потоках: раніше воно йшло в головному потоці під час
+// показу, і при ~100 картинках в історії панель з'являлась за 6–7 с (Super+V «не відкривається»).
+// gen: populate_list/очищення списку інкрементує — застарілі завдання пропускаються без декодування.
+static std::atomic<unsigned> thumb_gen{0};
+struct ThumbJob { std::string id; GtkWidget* pic; unsigned gen; GdkTexture* tex; };
+static GThreadPool* thumb_pool = nullptr;
 
-static void load_thumb_async(const std::string& id, GtkWidget* pic) {
-    g_object_ref(pic);
-    std::thread([id, pic]() {
-        std::string path = CACHE_DIR + "/" + id + ".png";
+static void thumb_work(gpointer data, gpointer) {
+    auto* j = (ThumbJob*)data;
+    if (j->gen == thumb_gen.load()) {
+        std::string path = CACHE_DIR + "/" + j->id + ".png";
         struct stat st;
         if (stat(path.c_str(), &st) != 0)
-            system(("cliphist decode " + id + " > '" + path + "' 2>/dev/null").c_str());
-        auto* job = new ThumbJob{path, pic};
-        g_idle_add([](gpointer d) -> gboolean {
-            auto* j = (ThumbJob*)d;
-            if (gtk_widget_get_root(j->pic)) {
-                GdkTexture* t = sysui::load_texture_cover(j->id.c_str(), 680, 240);
-                if (t) { gtk_picture_set_paintable(GTK_PICTURE(j->pic), GDK_PAINTABLE(t)); g_object_unref(t); }
-            }
-            g_object_unref(j->pic);
-            delete j;
-            return G_SOURCE_REMOVE;
-        }, job);
-    }).detach();
+            system(("cliphist decode " + j->id + " > '" + path + "' 2>/dev/null").c_str());
+        if (j->gen == thumb_gen.load()) j->tex = sysui::load_texture_cover(path.c_str(), 680, 240);
+    }
+    g_idle_add_full(G_PRIORITY_LOW, [](gpointer d) -> gboolean {
+        auto* j = (ThumbJob*)d;
+        if (j->tex && j->gen == thumb_gen.load() && gtk_widget_get_root(j->pic))
+            gtk_picture_set_paintable(GTK_PICTURE(j->pic), GDK_PAINTABLE(j->tex));
+        if (j->tex) g_object_unref(j->tex);
+        g_object_unref(j->pic);
+        delete j;
+        return G_SOURCE_REMOVE;
+    }, j, nullptr);
+}
+
+static void load_thumb_async(const std::string& id, GtkWidget* pic) {
+    if (!thumb_pool) thumb_pool = g_thread_pool_new(thumb_work, nullptr, 2, FALSE, nullptr);   // FIFO: верхні (нові) картинки першими
+    g_object_ref(pic);
+    g_thread_pool_push(thumb_pool, new ThumbJob{id, pic, thumb_gen.load(), nullptr}, nullptr);
 }
 
 // ================= СПИСОК =================
@@ -218,6 +229,7 @@ static void select_first_visible() {
 }
 
 static void populate_list() {
+    thumb_gen++;   // скасувати декодування для старих рядків
     gtk_list_box_remove_all(GTK_LIST_BOX(list_box));
     std::string out = exec("cliphist list 2>/dev/null | head -n " + std::to_string(MAX_ITEMS));
     std::istringstream ss(out);
@@ -409,7 +421,7 @@ static void on_window_show(GObject*, GParamSpec*, gpointer) {
     if (!gtk_widget_get_visible(clip_window)) {
         // RAM: список (до 150 рядків + мініатюри 680×240) при показі все одно будується заново — сховане не тримаємо
         g_timeout_add(300, [](gpointer) -> gboolean {
-            if (!gtk_widget_get_visible(clip_window)) { gtk_list_box_remove_all(GTK_LIST_BOX(list_box)); sysui::trim(); }
+            if (!gtk_widget_get_visible(clip_window)) { thumb_gen++; gtk_list_box_remove_all(GTK_LIST_BOX(list_box)); sysui::trim(); }
             return G_SOURCE_REMOVE;
         }, nullptr);
         return;
@@ -451,8 +463,10 @@ static void on_window_show(GObject*, GParamSpec*, gpointer) {
             rl = am["reserved"][0]; rt = am["reserved"][1]; rr = am["reserved"][2]; rb = am["reserved"][3];
         }
         mx += rl; my += rt; mw -= rl + rr; mh -= rt + rb;
-        tx = ((int)cur["x"] - mx) + 12;
-        ty = ((int)cur["y"] - my) + 12;
+        // курсор має опинитись ВСЕРЕДИНІ панелі: при follow_mouse=1 будь-який порух миші над іншим вікном забирає фокус
+        // у layer-а (on-demand) → notify::is-active → панель одразу ховається («Super+V не відкривається»)
+        tx = ((int)cur["x"] - mx) - 60;
+        ty = ((int)cur["y"] - my) - 24;
         if (tx + pw > mw - 12) tx = mw - pw - 12;
         if (ty + ph > mh - 12) ty = mh - ph - 12;
         tx = std::max(12, tx); ty = std::max(12, ty);
@@ -469,7 +483,8 @@ static void activate(GtkApplication* app, gpointer) {
 
     clip_window = gtk_application_window_new(app);
     sysui::exclusive_overlay(clip_window, "clipboard");   // показ → інші оверлеї згортаються
-    sysui::release_on_hide(clip_window);
+    // release_on_hide (unrealize) тут свідомо НЕ ставимо: після повторного realize layer застрягав 200x200 без буфера
+    // (Super+V «не відкривається»). Панель мала (380x520) — shm-буфер ~0.8 МБ, економити нема що.
     sysui::pop_on_show(clip_window, nullptr, "sysui-pop-down");
     gtk_layer_init_for_window(GTK_WINDOW(clip_window));
     gtk_layer_set_namespace(GTK_WINDOW(clip_window), "clipboard");

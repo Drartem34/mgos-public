@@ -784,6 +784,39 @@ inline GtkWidget* underlay(GtkWidget* win, GtkWidget* child, const char* ns, dou
 }
 }  // namespace bb
 
+// ---------- Плита для mgos-glass: $XDG_RUNTIME_DIR/mgos-plate-<ns> = «x y w h r» (логічні px від кута layer-а) ----------
+// Для вікон, чий layer більший за видиму панель (повноекранні). Таймер (кадровий tick) живе лише поки вікно змаплене;
+// при unmap файл видаляється. plate_track(вікно, панель, ns, радіус) — один виклик у activate().
+struct PlateTrack { GtkWidget* win; GtkWidget* card; std::string ns; int r; std::string last; guint tick = 0; };
+inline void plate_write(PlateTrack* p, bool gone) {
+    const char* rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt) return;
+    std::string out; graphene_rect_t b;
+    if (!gone && gtk_widget_compute_bounds(p->card, p->win, &b) && b.size.width > 3) {
+        char ln[96]; snprintf(ln, sizeof ln, "%d %d %d %d %d\n", (int)b.origin.x, (int)b.origin.y, (int)b.size.width, (int)b.size.height, p->r);
+        out = ln;
+    }
+    if (out == p->last) return;
+    p->last = out;
+    std::string pp = std::string(rt) + "/mgos-plate-" + p->ns, tmp = pp + ".tmp";
+    if (out.empty()) { unlink(pp.c_str()); return; }
+    if (FILE* f = fopen(tmp.c_str(), "w")) { fputs(out.c_str(), f); fclose(f); rename(tmp.c_str(), pp.c_str()); }
+}
+inline void plate_track(GtkWidget* win, GtkWidget* card, const char* ns, int r) {
+    auto* p = new PlateTrack{win, card, ns, r, "", 0};
+    g_signal_connect(win, "map", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        auto* p = (PlateTrack*)d;
+        if (p->tick) return;
+        p->tick = gtk_widget_add_tick_callback(p->win, [](GtkWidget*, GdkFrameClock*, gpointer d) -> gboolean {
+            plate_write((PlateTrack*)d, false); return G_SOURCE_CONTINUE; }, p, nullptr);
+    }), p);
+    g_signal_connect(win, "unmap", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        auto* p = (PlateTrack*)d;
+        if (p->tick) { gtk_widget_remove_tick_callback(p->win, p->tick); p->tick = 0; }
+        plate_write(p, true);
+    }), p);
+}
+
 // ---------- Спільні «живі» анімації ----------
 // Класи, які модулі вішають на свої віджети:
 //   .live       — пружинне збільшення при наведенні, стискання при натисканні

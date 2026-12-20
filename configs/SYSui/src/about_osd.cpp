@@ -750,6 +750,7 @@ static void activate(GtkApplication* app, gpointer) {
     gtk_box_append(GTK_BOX(root), card_bb);
     gtk_window_set_child(w, root);
     sysui::pop_on_show(g_win, card_bb);
+    sysui::plate_track(g_win, g_card, "about", 24);   // плита для mgos-glass (layer повноекранний)
 
     GtkEventController* key = gtk_event_controller_key_new();
     g_signal_connect(key, "key-pressed", G_CALLBACK(on_key), nullptr);

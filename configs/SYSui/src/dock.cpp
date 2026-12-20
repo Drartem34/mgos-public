@@ -953,6 +953,7 @@ static void show(const std::string& id, const std::string& icon_name, const std:
     gtk_box_append(GTK_BOX(inner), spin);
     gtk_box_append(GTK_BOX(box), inner);
     gtk_window_set_child(GTK_WINDOW(win), box);
+    if (sysui::settings().liquid_glass != "off") sysui::plate_track(win, box, "launch_splash", radius);   // плита для mgos-glass: кожен кадр слідує за box (scale/morph), при unmap файл видаляється
     gtk_window_present(GTK_WINDOW(win));
     if (GdkSurface* s = gtk_native_get_surface(GTK_NATIVE(win))) {   // кліки проходять крізь заставку
         cairo_region_t* r = cairo_region_create(); gdk_surface_set_input_region(s, r); cairo_region_destroy(r);

@@ -252,6 +252,9 @@ static void loader_run(std::shared_ptr<Loader> L) {
         if (L->stop) return;
         int col = -1;
         cairo_surface_t* s = t.empty() ? nullptr : decode(t, col, job.second);
+        // Мініатюру не вдалось зробити/прочитати → запам'ятовуємо «сірий» у кеші кольорів, щоб НЕ перезапускати
+        // magick/ffmpeg/pixel_wallpaper для цього елемента при кожному відкритті стрічки (давало постійне навантаження CPU)
+        if (col < 0) col = DOM_GRAY;
         g_idle_add(on_result, new Result{L, job.first, s, col, job.second});
     }
 }
@@ -355,6 +358,7 @@ static void refilter() {
 
 // ---------- анімація ----------
 static void finish_close();
+static void ribbon_plate(bool gone);
 static void spring(double& x, double& v, double to, double k, double c, double dt) {
     for (int i = 0; i < 4; i++) { double h = dt / 4, a = k * (to - x) - c * v; v += a * h; x += v * h; }
 }
@@ -388,6 +392,7 @@ static gboolean on_tick(GtkWidget*, GdkFrameClock* fc, gpointer) {
     if (sp) { p = p_target; pv = 0; }
     if (ss) { pos = target; posv = 0; }
     gtk_widget_queue_draw(area);
+    ribbon_plate(false);
     if (p_target == 0 && sp) { tick_id = 0; last_t = 0; finish_close(); return G_SOURCE_REMOVE; }
     if (sp && ss) { tick_id = 0; last_t = 0; return G_SOURCE_REMOVE; }
     return G_SOURCE_CONTINUE;
@@ -412,6 +417,27 @@ static R panel_rect(double W, double H) {
     double q = p, qh = p - 0.10 * std::sin(M_PI * clamp01(p));   // висота трохи відстає — «стікає» вниз
     return {bx + (T.x - bx) * q, by + (T.y - by) * q,
             bw + (T.w - bw) * q, bh + (T.h - bh) * qh, bh / 2 + (T.r - bh / 2) * clamp01(p)};
+}
+// плита для mgos-glass: $XDG_RUNTIME_DIR/mgos-plate-wp_ribbon = «x y w h r»; пишеться лише з кадрового tick (поки стрічка рухається/відкрита)
+static void ribbon_plate(bool gone) {
+    static std::string last;
+    const char* rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt) return;
+    std::string out;
+    int W = area ? gtk_widget_get_width(area) : 0, H = area ? gtk_widget_get_height(area) : 0;
+    if (win) H = std::max(H, gtk_widget_get_height(win));   // area обрізана знизу margin-ом — як і в draw()
+    if (!gone && W > 8 && H > 8) {
+        R q = panel_rect(W, H);
+        if (q.w > 3 && q.h > 3) {
+            char ln[96]; snprintf(ln, sizeof ln, "%d %d %d %d %d\n", (int)q.x, (int)q.y, (int)q.w, (int)q.h, (int)q.r);
+            out = ln;
+        }
+    }
+    if (out == last) return;
+    last = out;
+    std::string pp = std::string(rt) + "/mgos-plate-wp_ribbon", tmp = pp + ".tmp";
+    if (out.empty()) { unlink(pp.c_str()); return; }
+    if (FILE* f = fopen(tmp.c_str(), "w")) { fputs(out.c_str(), f); fclose(f); rename(tmp.c_str(), pp.c_str()); }
 }
 static void rrect(cairo_t* cr, double x, double y, double w, double h, double r) {
     r = std::max(0.0, std::min({r, w / 2, h / 2}));
@@ -685,6 +711,7 @@ static void draw(GtkDrawingArea*, cairo_t* cr, int W, int H, gpointer) {
 // ---------- відкриття / закриття ----------
 static void close_ribbon() { if (!opened || p_target == 0) return; p_target = 0; search_on = false; kick(); }
 static void finish_close() {
+    ribbon_plate(true);
     gtk_widget_set_visible(win, FALSE);
     opened = false;
     video_pause(false);
@@ -743,6 +770,7 @@ static gboolean on_result(gpointer d) {
     Result* r = (Result*)d;
     if (r->L == loader && r->idx >= 0 && r->idx < (int)items.size()) {
         Item& it = items[r->idx];
+        bool need_draw = false;   // колір-only результати не перемальовують екран
         if (r->color >= 0 && it.dom != r->color) {
             it.dom = r->color; colors_dirty = true;
             int c = classify(it.dom);
@@ -750,10 +778,10 @@ static gboolean on_result(gpointer d) {
         }
         if (r->want) {
             it.requested = false;
-            if (r->s && near(r->idx)) { if (it.surf) cairo_surface_destroy(it.surf); it.surf = r->s; r->s = nullptr; }
-            else if (!r->s) it.failed = true;
+            if (r->s && near(r->idx)) { if (it.surf) cairo_surface_destroy(it.surf); it.surf = r->s; r->s = nullptr; need_draw = true; }
+            else if (!r->s) { it.failed = true; need_draw = true; }
         }
-        gtk_widget_queue_draw(area);
+        if (need_draw && near(r->idx)) gtk_widget_queue_draw(area);
     }
     if (r->s) cairo_surface_destroy(r->s);
     delete r;

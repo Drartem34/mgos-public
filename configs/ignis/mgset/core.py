@@ -169,7 +169,7 @@ class MeguminSettings(PagesNetMixin, PagesLookMixin, PagesInputMixin, PagesSyste
             elif key.startswith("blur_"):
                 subprocess.Popen(["hyprctl", "keyword", f"decoration:blur:{blur_option(key)}", blur_value(key, value)], stdout=DEVNULL, stderr=DEVNULL)
                 write_blur_conf(self.settings)
-            elif key in ("liquid_glass", "liquid_intensity"):
+            elif key in ("liquid_glass", "liquid_intensity", "liquid_whole"):
                 self.apply_liquid_glass()
             elif key == "kbd_light" and KBD_LED:
                 subprocess.Popen(["brightnessctl", "-q", "-d", KBD_LED.name, "set", str(int(value))], stdout=DEVNULL, stderr=DEVNULL)

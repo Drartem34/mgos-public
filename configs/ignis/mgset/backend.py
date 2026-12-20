@@ -186,7 +186,7 @@ def write_blur_conf(settings):
 # ━━ «Рідке скло» (BETA) ━━ власні пресети поверх розмиття Hyprland: блюр + напівпрозорість вікон + «грань» рамки.
 # Значення режиму — це 100% інтенсивності; між 0 і 100% — лінійно від налаштувань mgOS за замовчуванням.
 LIQUID_FILE = Path.home() / ".config" / "hypr" / "liquid-glass.conf"
-LIQUID_MODES = [("off", "Вимк."), ("glass", "Скло"), ("diamond", "Алмаз"), ("water", "Вода"), ("frost", "Іній")]
+LIQUID_MODES = [("off", "Вимк."), ("glass", "Скло"), ("diamond", "Алмаз"), ("water", "Вода"), ("frost", "Іній"), ("crystal", "Кришталь")]
 LIQUID_PRESETS = {
     # прозоре скло: чисте, трохи світліше, тонка біла грань (v4: усі грані — лише білі)
     "glass":   dict(size=7, passes=3, noise=0.004, contrast=1.00, brightness=1.08, vibrancy=0.30, vibrancy_darkness=0.10,
@@ -200,11 +200,14 @@ LIQUID_PRESETS = {
     # іній: матове зерно, світле, майже без кольору
     "frost":   dict(size=10, passes=4, noise=0.070, contrast=0.85, brightness=1.20, vibrancy=0.08, vibrancy_darkness=0.0,
                     active=0.84, inactive=0.76, border="rgba(ffffff99) rgba(ffffff47) 90deg"),
+    # кришталь: чистий, високий контраст, сильна дисперсія/огранка задаються шейдером
+    "crystal": dict(size=3, passes=2, noise=0.012, contrast=1.30, brightness=1.12, vibrancy=0.60, vibrancy_darkness=0.25,
+                    active=0.88, inactive=0.80, border="rgba(ffffffb3) rgba(ffffff3d) rgba(ffffff99) 60deg"),
 }
-LIQUID_DEFAULTS = {"liquid_glass": "off", "liquid_intensity": 60}
+LIQUID_DEFAULTS = {"liquid_glass": "off", "liquid_intensity": 60, "liquid_whole": False}
 
 
-def liquid_params(mode, intensity, settings=None):
+def liquid_params(mode, intensity, settings=None, whole=False):
     """Параметри Hyprland для режиму; None — вимкнено."""
     p = LIQUID_PRESETS.get(mode)
     if not p: return None
@@ -218,23 +221,29 @@ def liquid_params(mode, intensity, settings=None):
     for opt in ("noise", "contrast", "brightness", "vibrancy", "vibrancy_darkness"):
         out[f"decoration:blur:{opt}"] = f"{lerp(base[opt], p[opt]):.4f}"
     # «Рідке скло»: блюр Hyprland ЛЕГКИЙ — як крапля води (мала радіус/кількість проходів), під вікнами й віджетами
-    out["decoration:blur:enabled"] = "false"
-    out["decoration:blur:size"] = "2"; out["decoration:blur:passes"] = "2"
+    out["decoration:blur:enabled"] = "true"
+    out["decoration:blur:size"] = "1"; out["decoration:blur:passes"] = "1"
     out["decoration:blur:noise"] = "0.0100"; out["decoration:blur:contrast"] = "1.0000"; out["decoration:blur:brightness"] = "1.0500"
+    if whole:   # #223 «Матеріал на все вікно»: скло (заломлення+власний блюр матеріалу) малює плагін ПІД вікном;
+        # блюр Hyprland перекрив би його (tiled — запечений блюр шпалер) → вимкнено
+        out["decoration:blur:enabled"] = "false"
     out["general:border_size"] = "0"   # власні рамки Hyprland на час режиму вимкнено — грань малює скло; при off — border_size з hyprland.conf
-    out["decoration:active_opacity"] = f"{lerp(1.0, p['active']):.3f}"
-    out["decoration:inactive_opacity"] = f"{lerp(1.0, p['inactive']):.3f}"
+    # читабельність: вікна лише ледь прозорі (власник: «нічого не читається»); скло під ними видно через прохід плагіна
+    act, ina = lerp(1.0, p['active']), lerp(1.0, p['inactive'])
+    out["decoration:active_opacity"] = f"{max(act, 0.96):.3f}"
+    out["decoration:inactive_opacity"] = f"{max(ina, 0.94):.3f}"
     # v4: рамку Hyprland (колір, border_size) НЕ чіпаємо — власник хоче свою рамку; скло лежить ПІД вікном
     # v2: фізичне заломлення (Снелліус/Френель/Аббе/TIR) — власний screen_shader з геометрією віджетів mgOS
     from mgset.liquid_shader import write_shader
-    sh = write_shader(mode, intensity)
+    sh = write_shader(mode, intensity, whole)
     if sh: out["decoration:screen_shader"] = sh
     return out
 
 
 def write_liquid_conf(settings):
     """~/.config/hypr/liquid-glass.conf — підключається ПІСЛЯ blur-user.conf лише в hyprland.conf mgOS (kiosk/rime не чіпає)."""
-    prm = liquid_params(settings.get("liquid_glass", "off"), settings.get("liquid_intensity", 60), settings)
+    prm = liquid_params(settings.get("liquid_glass", "off"), settings.get("liquid_intensity", 60), settings,
+                        bool(settings.get("liquid_whole", False)))
     lines = ["# ━━ mgOS: «Рідке скло» (BETA) з «Налаштувань» → Вигляд. Файл перезаписується. ━━"]
     if prm:
         from mgset.liquid_shader import PLUGIN_SO
@@ -252,7 +261,7 @@ def write_liquid_conf(settings):
             for _ in path:
                 ind = ind[:-4]; lines.append(f"{ind}}}")
         from mgset.liquid_shader import BLUR_RULES
-        lines += [f"layerrule = {r}" for r in BLUR_RULES if not r.startswith("blur on")]   # блюру в режимі скла нема
+        lines += [f"layerrule = {r}" for r in BLUR_RULES if "namespace topbar" not in r]   # легкий блюр під віджетами; topbar БЕЗ блюру (ні живого, ні xray-«запеченого»)
     LIQUID_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = str(LIQUID_FILE) + ".tmp"
     with open(tmp, "w") as f: f.write("\n".join(lines) + "\n")

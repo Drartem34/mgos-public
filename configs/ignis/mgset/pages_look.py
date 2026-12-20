@@ -44,6 +44,7 @@ class LiquidMaterialIcon(QWidget):
             "diamond": (QColor(225, 195, 255, 220), QColor(135, 225, 255, 150), QColor(255, 255, 255, 235)),
             "water":   (QColor(110, 225, 255, 200), QColor(50, 130, 240, 150),  QColor(225, 250, 255, 215)),
             "frost":   (QColor(230, 242, 255, 215), QColor(175, 205, 235, 150), QColor(255, 255, 255, 230)),
+            "crystal": (QColor(255, 215, 240, 220), QColor(160, 215, 255, 160), QColor(255, 255, 255, 240)),
         }
         c1, c2, edge = palettes.get(self.mat_id, palettes["glass"])
         grad = QLinearGradient(r.topLeft(), r.bottomRight())
@@ -61,6 +62,13 @@ class LiquidMaterialIcon(QWidget):
             p.setPen(QPen(QColor(255, 255, 255, 160), 1.0))
             p.drawLine(QPointF(4, 10), QPointF(24, 10))
             p.drawLine(QPointF(14, 3), QPointF(14, 25))
+        elif self.mat_id == "crystal":   # огранений шестикутник
+            pts = QPolygonF([QPointF(14, 2.5), QPointF(23.5, 8), QPointF(23.5, 19), QPointF(14, 25.5), QPointF(4.5, 19), QPointF(4.5, 8)])
+            p.drawPolygon(pts)
+            p.setPen(QPen(QColor(255, 255, 255, 170), 1.0))
+            for a, b2 in ((QPointF(14, 2.5), QPointF(14, 14)), (QPointF(4.5, 8), QPointF(14, 14)), (QPointF(23.5, 8), QPointF(14, 14)),
+                          (QPointF(14, 14), QPointF(14, 25.5))):
+                p.drawLine(a, b2)
         elif self.mat_id == "water":
             path = QPainterPath()
             path.moveTo(14, 3)
@@ -217,6 +225,8 @@ class PagesLookMixin:
             LiquidGlassModeRow(self.settings.get("liquid_glass", "off"), self.save_setting),
             SettingRow("", "", "Інтенсивність", "0% — як звичайне розмиття mgOS, 100% — повний ефект режиму",
                        MeguminSlider("liquid_intensity", self.settings.get("liquid_intensity", 60), 0, 100, "%", self.save_setting, width=200)),
+            SettingRow("", "", "Матеріал на все вікно", "Ті ж властивості матеріалу (заломлення, дисперсія, Френель, зернистість, блюр) по всій площі вікна, а не лише по краю",
+                       self.sw("liquid_whole", False)),
         ]))
         self.section(lay, "Розмиття — детально")
         self.blur_widgets = {}

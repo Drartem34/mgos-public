@@ -2274,6 +2274,31 @@ static void go_page(const char* name) {
     else if (p == "notifs") { g_unseen_sys_err = 0; update_notif_tile(); notif_page_fill(); }
 }
 
+// видима панель CC → $XDG_RUNTIME_DIR/mgos-plate-control_center («x y w h r», px від кута layer-а) для mgos-glass.
+// Таймер живе лише поки CC відкритий/анімується; при закритті файл видаляється.
+static guint g_plate_t = 0;
+static std::string g_plate_last;
+static gboolean cc_plate_export(gpointer) {
+    const char* rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt) return G_SOURCE_CONTINUE;
+    std::string out; graphene_rect_t r;
+    if (cc.win && cc.root && gtk_widget_get_mapped(cc.root) && gtk_widget_compute_bounds(cc.root, cc.win, &r) && r.size.width > 3) {
+        char ln[96]; snprintf(ln, sizeof ln, "%d %d %d %d 24\n", (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height);
+        out = ln;
+    }
+    if (out == g_plate_last) return G_SOURCE_CONTINUE;
+    g_plate_last = out;
+    std::string pp = std::string(rt) + "/mgos-plate-control_center", tmp = pp + ".tmp";
+    if (out.empty()) { unlink(pp.c_str()); return G_SOURCE_CONTINUE; }
+    if (FILE* f = fopen(tmp.c_str(), "w")) { fputs(out.c_str(), f); fclose(f); rename(tmp.c_str(), pp.c_str()); }
+    return G_SOURCE_CONTINUE;
+}
+static void cc_plate_stop() {
+    if (g_plate_t) { g_source_remove(g_plate_t); g_plate_t = 0; }
+    g_plate_last.clear();
+    if (const char* rt = getenv("XDG_RUNTIME_DIR")) unlink((std::string(rt) + "/mgos-plate-control_center").c_str());
+}
+
 static void cc_open(const char* page = "main") {
     if (cc.hide_timer) { g_source_remove(cc.hide_timer); cc.hide_timer = 0; }
     gtk_widget_remove_css_class(g_cc_anim ? g_cc_anim : cc.root, "cc-out");
@@ -2287,6 +2312,7 @@ static void cc_open(const char* page = "main") {
         gtk_stack_set_transition_type(GTK_STACK(cc.stack), GTK_STACK_TRANSITION_TYPE_SLIDE_LEFT_RIGHT);
         gtk_widget_set_visible(cc.win, TRUE);
         gtk_window_present(GTK_WINDOW(cc.win));
+        if (!g_plate_t) g_plate_t = g_timeout_add(33, cc_plate_export, nullptr);
         // Каскадна поява плиток
         static const char* delays[] = {"d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8"};
         int i = 0;
@@ -2311,6 +2337,7 @@ static void cc_close() {
         cc.hide_timer = 0;
         if (!cc.open) {
             gtk_widget_set_visible(cc.win, FALSE);
+            cc_plate_stop();
             gtk_widget_remove_css_class(g_cc_anim ? g_cc_anim : cc.root, "cc-out");
             for (GtkWidget* t : cc.anim_tiles) gtk_widget_remove_css_class(t, "tile-in");
             clear_box(nfp.list);   // звільняємо картки сповіщень

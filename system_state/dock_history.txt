@@ -1,12 +1,11 @@
-org.gnome.nautilus|org.gnome.nautilus|nautilus
-testsplash|kitty|testsplash
-io.mrarm.mcpelauncher-ui-qt|io.mrarm.mcpelauncher|/usr/bin/flatpak
-minecraft-launcher|minecraft-launcher|minecraft-launcher
-firefox|firefox|/usr/lib/firefox/firefox
-org.mgos.launchsplash|application-x-executable|org.mgos.launchsplash
+org.telegram.desktop|org.telegram.desktop|Telegram
+megumin-settings|preferences-system|sh
 vesktop|vesktop|/usr/bin/vesktop
-steam|steam|steam
-steam_app_4048602687|application-x-executable|steam -applaunch 4048602687
-xdg-desktop-portal-gtk|applications-system-symbolic|/usr/lib/xdg-desktop-portal-gtk
-steam_app_3589916661|application-x-executable|steam -applaunch 3589916661
+lstest|kitty|lstest
+com.obsproject.studio|com.obsproject.Studio|obs
+minecraft-launcher|minecraft-launcher|minecraft-launcher
+hyprland-share-picker|application-x-executable|hyprland-share-picker
+lgt223|kitty|lgt223
+io.mrarm.mcpelauncher-ui-qt|io.mrarm.mcpelauncher|/usr/bin/flatpak
+lgtest|kitty|lgtest
 ai.storyteller.photocraft|ai.storyteller.photocraft|"/home/doki/Downloads/photocraft-0.7.0-linux-x86_64.AppImage"

@@ -9,5 +9,9 @@ all: mgos-glass.so
 mgos-glass.so: main.cpp
 	$(CXX) $(CXXFLAGS) $(FLAGS) main.cpp -o $@ -lGLESv2
 
+# тестова збірка поруч (не перезаписує завантажений mgos-glass.so)
+test: main.cpp
+	$(CXX) $(CXXFLAGS) $(FLAGS) main.cpp -o mgos-glass-test.so -lGLESv2
+
 clean:
 	rm -f mgos-glass.so
