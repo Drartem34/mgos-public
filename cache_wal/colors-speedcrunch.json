@@ -1,15 +1,15 @@
 {
-    "cursor": "#cad0d4",
-    "number": "#cad0d4",
-    "parens": "#B3E7FC",
-    "result": "#98D8F8",
-    "comment": "#76848e",
-    "matched": "#98D8F8",
-    "function": "#76E2FC",
-    "operator": "#99B3D0",
-    "variable": "#95A5BC",
-    "scrollbar": "#99B3D0",
-    "separator": "#99B3D0",
-    "background": "#2b4455",
-    "editorbackground": "#2b4455"
+    "cursor": "#c5c3cf",
+    "number": "#c5c3cf",
+    "parens": "#A88BF0",
+    "result": "#EBA4B2",
+    "comment": "#6b677d",
+    "matched": "#EBA4B2",
+    "function": "#6B5EDD",
+    "operator": "#9974EA",
+    "variable": "#A864AF",
+    "scrollbar": "#9974EA",
+    "separator": "#9974EA",
+    "background": "#19103f",
+    "editorbackground": "#19103f"
 }

@@ -1,14 +1,14 @@
 {
     "editor.tokenColorCustomizations": {
-       "functions":    "#76E2FC", 
-        "keywords":     "#95A5BC",
-        "numbers":      "#99B3D0", 
-        "strings":      "#98D8F8", 
-        "types":        "#B3E7FC", 
-        "variables":    "#E5D9EE", 
-        "comments":     "#76848e"
+       "functions":    "#6B5EDD", 
+        "keywords":     "#A864AF",
+        "numbers":      "#9974EA", 
+        "strings":      "#EBA4B2", 
+        "types":        "#A88BF0", 
+        "variables":    "#DA9AF0", 
+        "comments":     "#6b677d"
     },
     "workbench.colorCustomizations": {
-        "editor.background": "#2b4455"
+        "editor.background": "#19103f"
     }
 }
